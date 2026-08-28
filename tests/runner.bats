@@ -2,7 +2,8 @@
 # tests/runner.bats — exercises module discovery, dependency resolution,
 # and the staged-execution flow without modifying the host.
 
-setup() {
+setup()
+{
   TEST_TMPDIR="$(mktemp -d)"
   export BOOTSTRAP_ROOT="$TEST_TMPDIR"
   export BOOTSTRAP_STATE="$TEST_TMPDIR/state"
@@ -51,14 +52,16 @@ setup() {
   export ADMIN_USER SSH_PUBLIC_KEYS HOSTNAME TIMEZONE LOCALE
 }
 
-teardown() {
+teardown()
+{
   rm -rf "$TEST_TMPDIR"
 }
 
 # Minimal helper module so the runner has something to discover.
-make_minimal_module() {
+make_minimal_module()
+{
   local id="$1" deps="${2:-}" stage="${3:-1}"
-  cat > "$BOOTSTRAP_MODULES/${id}.sh" <<EOF
+  cat >"$BOOTSTRAP_MODULES/${id}.sh" <<EOF
 mod_${id//-/_}_description() { echo "minimal $id"; }
 mod_${id//-/_}_stage()       { echo "$stage"; }
 mod_${id//-/_}_dependencies(){ echo "$deps"; }
@@ -72,7 +75,7 @@ EOF
 @test "runner_discover_modules finds NN-name.sh files only" {
   make_minimal_module "10-a"
   make_minimal_module "20-b"
-  printf 'not-a-module\n' > "$BOOTSTRAP_MODULES/README"
+  printf 'not-a-module\n' >"$BOOTSTRAP_MODULES/README"
   local out count
   out="$(runner_discover_modules)"
   count="$(printf '%s\n' "$out" | grep -c .)"
@@ -94,7 +97,7 @@ EOF
   ai="$(printf '%s\n' "$ordered" | awk '/10-a/{print NR}')"
   bi="$(printf '%s\n' "$ordered" | awk '/20-b/{print NR}')"
   ci="$(printf '%s\n' "$ordered" | awk '/30-c/{print NR}')"
-  (( ai < bi )) && (( bi < ci ))
+  ((ai < bi)) && ((bi < ci))
 }
 
 @test "runner_run_module calls install then validate and records state" {
@@ -107,7 +110,7 @@ EOF
 }
 
 @test "runner_run_module skips install when check returns 0" {
-  cat > "$BOOTSTRAP_MODULES/10-a.sh" <<'EOF'
+  cat >"$BOOTSTRAP_MODULES/10-a.sh" <<'EOF'
 mod_10_a_description() { echo "skip if installed"; }
 mod_10_a_stage()       { echo "1"; }
 mod_10_a_dependencies(){ echo ""; }
@@ -122,7 +125,7 @@ EOF
 }
 
 @test "runner_run_module triggers rollback on validate failure" {
-  cat > "$BOOTSTRAP_MODULES/10-a.sh" <<'EOF'
+  cat >"$BOOTSTRAP_MODULES/10-a.sh" <<'EOF'
 mod_10_a_description() { echo "fails to validate"; }
 mod_10_a_stage()       { echo "1"; }
 mod_10_a_dependencies(){ echo ""; }
@@ -138,7 +141,7 @@ EOF
 
 @test "stage 2 is gated by 20-users.state=admin_validated" {
   make_minimal_module "10-a"
-  cat > "$BOOTSTRAP_MODULES/20-users.sh" <<'EOF'
+  cat >"$BOOTSTRAP_MODULES/20-users.sh" <<'EOF'
 mod_20_users_description() { echo "users"; }
 mod_20_users_stage()       { echo "1"; }
 mod_20_users_dependencies(){ echo "10-a"; }
@@ -148,7 +151,7 @@ mod_20_users_validate()    { return 0; }
 mod_20_users_rollback()    { rm -f "$BOOTSTRAP_STATE/20-users.state"; }
 EOF
   # Stage 2 module: should refuse until state present.
-  cat > "$BOOTSTRAP_MODULES/30-security.sh" <<'EOF'
+  cat >"$BOOTSTRAP_MODULES/30-security.sh" <<'EOF'
 mod_30_security_description() { echo "security"; }
 mod_30_security_stage()       { echo "2"; }
 mod_30_security_dependencies(){ echo "20-users"; }
@@ -170,7 +173,7 @@ EOF
 }
 
 @test "idempotency: a second run with check returning 0 makes no changes" {
-  cat > "$BOOTSTRAP_MODULES/10-a.sh" <<'EOF'
+  cat >"$BOOTSTRAP_MODULES/10-a.sh" <<'EOF'
 mod_10_a_description() { echo "idem"; }
 mod_10_a_stage()       { echo "1"; }
 mod_10_a_dependencies(){ echo ""; }
@@ -190,7 +193,7 @@ EOF
 }
 
 @test "module API validation catches missing functions" {
-  cat > "$BOOTSTRAP_MODULES/10-broken.sh" <<'EOF'
+  cat >"$BOOTSTRAP_MODULES/10-broken.sh" <<'EOF'
 mod_10_broken_description() { echo "missing install"; }
 mod_10_broken_stage()       { echo "1"; }
 mod_10_broken_dependencies(){ echo ""; }
@@ -199,4 +202,61 @@ mod_10_broken_check()       { return 1; }
 EOF
   runner_load_modules
   ! runner_validate_module_api
+}
+
+@test "interactive action requires an explicit execute decision" {
+  BOOTSTRAP_INTERACTIVE=1
+  BOOTSTRAP_NON_INTERACTIVE=0
+  BOOTSTRAP_ACTION_INPUT=9
+  exec 9<<<"y"
+  bootstrap_action_confirm "test action" 1
+  exec 9<&-
+}
+
+@test "interactive action can skip a reversible action" {
+  BOOTSTRAP_INTERACTIVE=1
+  BOOTSTRAP_NON_INTERACTIVE=0
+  BOOTSTRAP_ACTION_INPUT=9
+  exec 9<<<"s"
+  bootstrap_action_confirm "skipped action" 1
+  [[ "$BOOTSTRAP_ACTION_SKIPPED" == "1" ]]
+  exec 9<&-
+}
+
+@test "failed module rolls back a newly created file" {
+  cat >"$BOOTSTRAP_MODULES/10-a.sh" <<'EOF'
+mod_10_a_description() { echo "transaction"; }
+mod_10_a_stage()       { echo "1"; }
+mod_10_a_dependencies(){ echo ""; }
+mod_10_a_check()       { return 1; }
+mod_10_a_install()     { ensure_file "$BOOTSTRAP_STATE/created" "new"; return 1; }
+mod_10_a_validate()    { return 0; }
+mod_10_a_rollback()    { :; }
+EOF
+  runner_load_modules
+  ! runner_run_module "10-a"
+  [[ ! -e "$BOOTSTRAP_STATE/created" ]]
+}
+
+@test "validation failure restores the previous file content" {
+  printf 'original' >"$BOOTSTRAP_STATE/config"
+  cat >"$BOOTSTRAP_MODULES/10-a.sh" <<'EOF'
+mod_10_a_description() { echo "restore"; }
+mod_10_a_stage()       { echo "1"; }
+mod_10_a_dependencies(){ echo ""; }
+mod_10_a_check()       { return 1; }
+mod_10_a_install()     { ensure_file "$BOOTSTRAP_STATE/config" "changed"; }
+mod_10_a_validate()    { return 1; }
+mod_10_a_rollback()    { :; }
+EOF
+  runner_load_modules
+  ! runner_run_module "10-a"
+  [[ "$(cat "$BOOTSTRAP_STATE/config")" == "original" ]]
+}
+
+@test "force mode cannot bypass the stage 2 safety gate" {
+  make_minimal_module "30-security" "" "2"
+  BOOTSTRAP_FORCE=1
+  runner_load_modules
+  ! runner_run_module "30-security"
 }

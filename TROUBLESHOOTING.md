@@ -30,6 +30,18 @@ sudo cat /etc/ssh/sshd_config
 
 Edit the offending line directly, then re-run `./bootstrap.sh --safe`. The framework will detect the corrected value and skip the change.
 
+## Symptom: interactive mode refuses to start
+
+`--interactive` requires a terminal on standard input. Run it from an interactive shell:
+
+```bash
+sudo ./bootstrap.sh apply --interactive --safe
+```
+
+Use `--non-interactive` for CI or cloud-init. Do not combine both flags.
+
+During an interactive apply, answer `y` to execute, `s` to skip reversible work, or `q` to abort and roll back the current module transaction. Non-reversible actions require explicit confirmation and cannot promise complete restoration.
+
 ## Symptom: lockout after stage 2
 
 You should not see this in normal operation. If you do:

@@ -17,14 +17,13 @@ mod_29_pigeons_dependencies()
 
 _install_pigeons()
 {
+  bootstrap_action_confirm "install Pigeons from the remote installer" 0 || return 1
   if ((BOOTSTRAP_DRY_RUN)); then
     log_info "would run curl -fSsL https://vorc.s3.us-east-2.amazonaws.com/pigeons-install.sh | bash"
     return 0
   fi
 
-  curl -fSsL https://vorc.s3.us-east-2.amazonaws.com/pigeons-install.sh | bash || {
-    return 1
-  }
+  curl -fSsL https://vorc.s3.us-east-2.amazonaws.com/pigeons-install.sh | bash
 }
 
 mod_29_pigeons_check()
@@ -48,6 +47,7 @@ mod_29_pigeons_install()
     return 0
   fi
 
+  bootstrap_action_confirm "install and enable pigeons.service" 0 || return 1
   pigeons service install --ssh-port "${SSH_PORT:-22}"
 }
 

@@ -38,7 +38,7 @@ _install_user_unit()
 {
   # _install_user_unit USER UNIT_NAME EXEC [WORKING_DIR]
   local user="$1" unit_name="$2" exec="$3" workdir="${4:-/srv/agent/workspace}"
-  local home unit_dir unit_path uid
+  local home unit_dir unit_path uid content
   home="$(getent passwd "$user" | cut -d: -f6)"
   uid="$(id -u "$user")"
   unit_dir="$home/.config/systemd/user"
@@ -48,14 +48,9 @@ _install_user_unit()
     log_debug "user unit already present: $unit_name"
     return 0
   fi
-  log_info "installing user unit: $unit_name for $user"
-  if ((BOOTSTRAP_DRY_RUN)); then
-    return 0
-  fi
-
   ensure_directory "$unit_dir" 0700 "$user:$user"
-
-  cat >"$unit_path" <<EOF
+  content="$(
+    cat <<EOF
 [Unit]
 Description=BootstrapX managed: ${unit_name}
 After=network-online.target
@@ -73,10 +68,9 @@ StandardError=journal
 [Install]
 WantedBy=default.target
 EOF
-  chmod 0644 "$unit_path"
-  bootstrap_chown_if_root -- "$user:$user" "$unit_path"
+  )"
+  ensure_file "$unit_path" "$content" 0644 "$user:$user"
 
-  # Reload as that user, ignoring errors from a missing runtime dir.
   if ((EUID == 0)); then
     mkdir -p "/run/user/${uid}" 2>/dev/null || true
     chown "$user:$user" "/run/user/${uid}" 2>/dev/null || true
@@ -92,13 +86,15 @@ mod_60_ai_install()
   if bootstrap_config_bool ENABLE_OPENCLAW; then
     if ! command -v openclaw >/dev/null && [[ ! -d /opt/openclaw ]]; then
       log_info "installing OpenClaw"
+      bootstrap_action_confirm "install OpenClaw from a remote repository" 0 || return 1
       if ((!BOOTSTRAP_DRY_RUN)); then
         ensure_directory /opt/openclaw 0755 root:root
         if ! git clone --depth 1 https://github.com/openclaw/openclaw.git /opt/openclaw 2>/dev/null; then
-          log_warn "openclaw clone failed; install manually to /opt/openclaw"
+          log_error "openclaw clone failed"
+          return 1
         fi
         if [[ -f /opt/openclaw/install.sh ]]; then
-          bash /opt/openclaw/install.sh || log_warn "openclaw install.sh failed"
+          bash /opt/openclaw/install.sh || return 1
         fi
       fi
     fi
@@ -108,19 +104,18 @@ mod_60_ai_install()
   if bootstrap_config_bool ENABLE_PI; then
     if ! command -v pi >/dev/null 2>&1; then
       log_info "installing Pi Coding Agent"
+      bootstrap_action_confirm "install Pi Coding Agent from a remote installer" 0 || return 1
       if ((!BOOTSTRAP_DRY_RUN)); then
-        if curl --fail --location --silent --show-error \
+        if ! curl --fail --location --silent --show-error \
           --connect-timeout 15 --max-time 300 \
           https://pi.dev/install.sh | bash 2>/dev/null; then
-          # Move from ~/.local/bin to /usr/local/bin so the agent user can find it
-          # without inheriting root's PATH.
-          if [[ -f "$HOME/.local/bin/pi" ]]; then
-            install -m 0755 "$HOME/.local/bin/pi" /usr/local/bin/pi
-          elif [[ -f /root/.local/bin/pi ]]; then
-            install -m 0755 /root/.local/bin/pi /usr/local/bin/pi
-          fi
-        else
-          log_warn "pi install failed"
+          log_error "pi install failed"
+          return 1
+        fi
+        if [[ -f "$HOME/.local/bin/pi" ]]; then
+          install -m 0755 "$HOME/.local/bin/pi" /usr/local/bin/pi
+        elif [[ -f /root/.local/bin/pi ]]; then
+          install -m 0755 /root/.local/bin/pi /usr/local/bin/pi
         fi
       fi
     fi
@@ -130,9 +125,11 @@ mod_60_ai_install()
   if bootstrap_config_bool ENABLE_CODEX; then
     if ! command -v codex >/dev/null 2>&1 && command -v npm >/dev/null; then
       log_info "installing Codex CLI"
-      if ((!BOOTSTRAP_DRY_RUN)); then
-        npm install -g @openai/codex 2>/dev/null ||
-          log_warn "codex npm install failed; install manually"
+      bootstrap_action_confirm "install Codex CLI from npm" 0 || return 1
+      if ((!BOOTSTRAP_DRY_RUN)) &&
+        ! npm install -g @openai/codex 2>/dev/null; then
+        log_error "codex npm install failed"
+        return 1
       fi
     fi
   fi
@@ -141,9 +138,11 @@ mod_60_ai_install()
   if bootstrap_config_bool ENABLE_CLAUDE; then
     if ! command -v claude >/dev/null 2>&1 && command -v npm >/dev/null; then
       log_info "installing Claude Code"
-      if ((!BOOTSTRAP_DRY_RUN)); then
-        npm install -g @anthropic-ai/claude-code 2>/dev/null ||
-          log_warn "claude npm install failed; install manually"
+      bootstrap_action_confirm "install Claude Code from npm" 0 || return 1
+      if ((!BOOTSTRAP_DRY_RUN)) &&
+        ! npm install -g @anthropic-ai/claude-code 2>/dev/null; then
+        log_error "claude npm install failed"
+        return 1
       fi
     fi
   fi
@@ -152,11 +151,13 @@ mod_60_ai_install()
   if bootstrap_config_bool ENABLE_OLLAMA; then
     if ! command -v ollama >/dev/null 2>&1; then
       log_info "installing Ollama"
+      bootstrap_action_confirm "install Ollama from a remote installer" 0 || return 1
       if ((!BOOTSTRAP_DRY_RUN)); then
         if ! curl --fail --location --silent --show-error \
           --connect-timeout 15 --max-time 600 \
           https://ollama.com/install.sh | bash 2>/dev/null; then
-          log_warn "ollama install failed"
+          log_error "ollama install failed"
+          return 1
         fi
         ensure_service_enabled ollama
       fi
@@ -174,14 +175,15 @@ mod_60_ai_install()
     if command -v claude >/dev/null; then
       _install_user_unit "$agent" claude-agent "/usr/local/bin/claude --auto" /srv/agent/workspace
     fi
-    if command -v ollama >/dev/null; then
-      _install_user_unit "$agent" ollama "/usr/local/bin/ollama serve" /srv/agent/models
-    fi
-
     # Enable lingering so the agent's services start without an open session.
     if command -v loginctl >/dev/null; then
-      loginctl enable-linger "$agent" 2>/dev/null || true
+      bootstrap_action_confirm "enable login linger for $agent" 1 || return 1
+      if ((!BOOTSTRAP_DRY_RUN)) && ((!BOOTSTRAP_ACTION_SKIPPED)); then
+        register_rollback "$agent" "loginctl disable-linger $agent"
+        loginctl enable-linger "$agent" || return 1
+      fi
     fi
+
   fi
 }
 

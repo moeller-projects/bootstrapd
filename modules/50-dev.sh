@@ -33,20 +33,22 @@ _install_gh_binary()
   # _install_gh_binary REPO ASSET DEST
   local repo="$1" asset="$2" dest="$3"
   local tmp url
-  tmp="$(mktemp -d)"
   url="https://github.com/${repo}/releases/latest/download/${asset}"
+  bootstrap_action_confirm "download ${asset} to ${dest}" 0 || return 1
+  tmp="$(mktemp -d)"
   if ((BOOTSTRAP_DRY_RUN)); then
     log_info "would download $url -> $dest"
     rm -rf "$tmp"
     return 0
   fi
-  if curl --fail --location --silent --show-error \
+  if ! curl --fail --location --silent --show-error \
     --connect-timeout 15 --max-time 600 \
     -o "${tmp}/artifact" -- "$url"; then
-    install -m 0755 "${tmp}/artifact" "$dest"
-  else
-    log_warn "download failed: $url"
+    rm -rf "$tmp"
+    log_error "download failed: $url"
+    return 1
   fi
+  install -m 0755 "${tmp}/artifact" "$dest"
   rm -rf "$tmp"
 }
 
@@ -66,9 +68,13 @@ mod_50_dev_install()
   # ---------- Bun ----------
   if ! command -v bun >/dev/null 2>&1; then
     log_info "installing Bun"
+    bootstrap_action_confirm "install Bun" 0 || return 1
     if ((!BOOTSTRAP_DRY_RUN)); then
       if command -v npm >/dev/null; then
-        npm install -g bun 2>/dev/null || log_warn "bun npm install failed; install manually"
+        npm install -g bun 2>/dev/null || {
+          log_error "bun npm install failed"
+          return 1
+        }
       else
         local arch
         arch="$(uname -m)"
@@ -77,12 +83,10 @@ mod_50_dev_install()
           aarch64) arch=aarch64 ;;
         esac
         _install_gh_binary "oven-sh/bun" "bun-linux-${arch}.zip" /tmp/bun.zip
-        if [[ -f /tmp/bun.zip ]]; then
-          mkdir -p /usr/local/bun
-          unzip -o -q /tmp/bun.zip -d /usr/local/bun
-          ln -sf /usr/local/bun/bun /usr/local/bin/bun
-          rm -f /tmp/bun.zip
-        fi
+        mkdir -p /usr/local/bun
+        unzip -o -q /tmp/bun.zip -d /usr/local/bun
+        ln -sf /usr/local/bun/bun /usr/local/bin/bun
+        rm -f /tmp/bun.zip
       fi
     fi
   fi
@@ -93,18 +97,18 @@ mod_50_dev_install()
 
   if ! command -v uv >/dev/null 2>&1; then
     log_info "installing uv"
+    bootstrap_action_confirm "install uv" 0 || return 1
     if ((!BOOTSTRAP_DRY_RUN)); then
-      if curl --fail --location --silent --show-error \
+      if ! curl --fail --location --silent --show-error \
         --connect-timeout 15 --max-time 300 \
         https://astral.sh/uv/install.sh | env INSTALLER_NO_MODIFY_PATH=1 sh; then
-        # Move to /usr/local/bin for system-wide use.
-        if [[ -f "$HOME/.local/bin/uv" ]]; then
-          install -m 0755 "$HOME/.local/bin/uv" /usr/local/bin/uv
-        elif [[ -f /root/.local/bin/uv ]]; then
-          install -m 0755 /root/.local/bin/uv /usr/local/bin/uv
-        fi
-      else
-        log_warn "uv install failed"
+        log_error "uv install failed"
+        return 1
+      fi
+      if [[ -f "$HOME/.local/bin/uv" ]]; then
+        install -m 0755 "$HOME/.local/bin/uv" /usr/local/bin/uv
+      elif [[ -f /root/.local/bin/uv ]]; then
+        install -m 0755 /root/.local/bin/uv /usr/local/bin/uv
       fi
     fi
   fi

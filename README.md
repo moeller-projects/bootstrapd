@@ -41,7 +41,9 @@ clean                  Remove transient logs and tmp files
 version                Print version
 ```
 
-Common options on `apply/validate/status/update`: `--safe`, `--force`, `--dry-run`, `--non-interactive`, `--verbose`, `--debug`, `--only MODULE`, `--stage N`, `--config FILE`.
+Common options on `apply/validate/status/update`: `--safe`, `--force`, `--dry-run`, `--interactive`, `--non-interactive`, `--verbose`, `--debug`, `--only MODULE`, `--stage N`, `--config FILE`.
+
+`--interactive` confirms each pending state-changing action. Each prompt accepts `y` to execute, `s` to skip reversible work, or `q` to abort and roll back the current module transaction. Use `--non-interactive` for CI and cloud-init.
 
 ## User model (least privilege)
 

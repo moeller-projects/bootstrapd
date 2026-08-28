@@ -35,6 +35,7 @@ _apply_git_config()
   local user="$1" home
   home="$(getent passwd "$user" | cut -d: -f6)"
   [[ -d "$home" ]] || return 0
+  bootstrap_action_confirm "configure Git for $user" 0 || return 1
   local gitname="${GIT_USER_NAME:-}"
   local gitemail="${GIT_USER_EMAIL:-}"
 
@@ -62,7 +63,6 @@ _apply_git_config()
     _git user.email "$gitemail"
   fi
 
-  # delta as pager.
   if command -v delta >/dev/null; then
     _git core.pager delta
     _git interactive.diffFilter 'delta --color-only'
@@ -72,12 +72,10 @@ _apply_git_config()
     _git delta.side-by-side false
   fi
 
-  # git-lfs install per-user.
   sudo -u "$user" HOME="$home" git lfs install --system 2>/dev/null ||
     sudo -u "$user" HOME="$home" git lfs install 2>/dev/null ||
-    true
+    return 1
 }
-
 mod_45_git_install()
 {
   ensure_packages git git-lfs ca-certificates
@@ -96,12 +94,12 @@ mod_45_git_install()
     local home
     home="$(getent passwd "$deploy" | cut -d: -f6)"
     if [[ -d "$home" ]]; then
+      bootstrap_action_confirm "configure Git for $deploy" 0 || return 1
       sudo -u "$deploy" HOME="$home" git config --global init.defaultBranch "${GIT_DEFAULT_BRANCH:-main}"
       sudo -u "$deploy" HOME="$home" git config --global safe.directory '*'
       sudo -u "$deploy" HOME="$home" git config --global pull.rebase true
     fi
   fi
-
   # /srv/repos ownership belongs to admin:deploy (see 25-filesystem).
 }
 

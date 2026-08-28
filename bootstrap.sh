@@ -25,6 +25,7 @@ export BOOTSTRAP_SAFE=1
 export BOOTSTRAP_VERBOSE=0
 export BOOTSTRAP_DEBUG=0
 export BOOTSTRAP_NON_INTERACTIVE=0
+export BOOTSTRAP_INTERACTIVE=0
 export BOOTSTRAP_ONLY=""
 export BOOTSTRAP_STAGE=""
 export BOOTSTRAP_CMD_ARGS=()
@@ -83,8 +84,9 @@ Commands:
 
 Options (apply/validate/status/update):
   --safe                 Default safety mode (also default)
-  --force                Skip safety prompts
+  --force                Re-run modules; safety gates still apply
   --dry-run              Plan and report without mutating
+  --interactive          Confirm each state-changing action
   --non-interactive, -y  Assume "yes" to prompts
   --verbose, -v          Increase log verbosity
   --debug                Maximum verbosity (implies --verbose)
@@ -110,11 +112,10 @@ parse_args()
       --dry-run) BOOTSTRAP_DRY_RUN=1 ;;
       --force)
         BOOTSTRAP_FORCE=1
-        BOOTSTRAP_SAFE=0
         ;;
       --safe) BOOTSTRAP_SAFE=1 ;;
+      --interactive) BOOTSTRAP_INTERACTIVE=1 ;;
       --non-interactive | -y) BOOTSTRAP_NON_INTERACTIVE=1 ;;
-      --verbose | -v) BOOTSTRAP_VERBOSE=1 ;;
       --debug)
         BOOTSTRAP_DEBUG=1
         BOOTSTRAP_VERBOSE=1
@@ -141,6 +142,10 @@ parse_args()
     esac
     shift
   done
+
+  if ((BOOTSTRAP_INTERACTIVE && BOOTSTRAP_NON_INTERACTIVE)); then
+    die "--interactive and --non-interactive cannot be used together"
+  fi
 }
 
 # --- commands ---
@@ -148,6 +153,9 @@ parse_args()
 main_apply()
 {
   bootstrap_log_init
+  if ((BOOTSTRAP_INTERACTIVE)) && [[ ! -t 0 ]]; then
+    die "--interactive requires a terminal on stdin"
+  fi
   log_step "BootstrapX v${BOOTSTRAP_VERSION} — apply"
   if ((BOOTSTRAP_DRY_RUN)); then
     log_info "DRY RUN: no changes will be made"

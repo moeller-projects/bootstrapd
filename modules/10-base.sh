@@ -50,7 +50,10 @@ mod_10_base_check()
 mod_10_base_install()
 {
   pkg_update_index
-  DEBIAN_FRONTEND=noninteractive apt-get -y upgrade
+  bootstrap_action_confirm "upgrade installed system packages" 0 || return 1
+  if ((!BOOTSTRAP_DRY_RUN)); then
+    DEBIAN_FRONTEND=noninteractive apt-get -y upgrade
+  fi
   ensure_packages "${BASE_PACKAGES[@]}"
 
   ensure_hostname "${HOSTNAME:-$(hostname)}"

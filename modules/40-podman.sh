@@ -32,21 +32,19 @@ mod_40_podman_install()
   # subuid + subgid so the admin user can map ranges for rootless containers.
   if ! grep -qE "^${admin}:" /etc/subuid 2>/dev/null; then
     log_info "configuring subuid/subgid for $admin"
-    if ((!BOOTSTRAP_DRY_RUN)); then
-      fs_backup_file /etc/subuid >/dev/null || true
-      printf '%s:100000:65536\n' "$admin" >>/etc/subuid
-      register_rollback "/etc/subuid" "fs_restore_backup <backup> /etc/subuid"
-      fs_backup_file /etc/subgid >/dev/null || true
-      printf '%s:100000:65536\n' "$admin" >>/etc/subgid
-      register_rollback "/etc/subgid" "fs_restore_backup <backup> /etc/subgid"
-    fi
+    ensure_line /etc/subuid "${admin}:100000:65536"
+    ensure_line /etc/subgid "${admin}:100000:65536"
   fi
 
   # Enable lingering so user services (Quadlets) start without an open session.
   if id "$admin" >/dev/null 2>&1; then
     log_info "enabling linger for $admin"
     if ((!BOOTSTRAP_DRY_RUN)); then
-      loginctl enable-linger "$admin" 2>/dev/null || true
+      bootstrap_action_confirm "enable login linger for $admin" 1 || return 1
+      if ((!BOOTSTRAP_ACTION_SKIPPED)); then
+        register_rollback "$admin" "loginctl disable-linger $admin"
+        loginctl enable-linger "$admin" || return 1
+      fi
     fi
   fi
 

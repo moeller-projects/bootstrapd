@@ -148,7 +148,7 @@ runner_toposort_bash()
 runner_run_module()
 {
   local id="$1"
-  local fn desc stage
+  local fn desc stage check_rc=0 rc=0
   fn="$(_module_function_name "$id" "description")"
   desc="$($fn)"
   fn="$(_module_function_name "$id" "stage")"
@@ -168,16 +168,13 @@ runner_run_module()
 
   log_step "module $id (stage $stage): $desc"
 
-  if [[ "$BOOTSTRAP_SAFE" == "1" && "$stage" == "2" ]]; then
-    if ! runner_safety_prerequisite; then
-      log_error "stage 2 safety prerequisite not met; refusing to continue"
-      log_error "reconnect as $ADMIN_USER from a second terminal and re-run ./bootstrap.sh --safe"
-      return 1
-    fi
+  if [[ "$stage" == "2" ]] && ! runner_safety_prerequisite; then
+    log_error "stage 2 safety prerequisite not met; refusing to continue"
+    log_error "reconnect as $ADMIN_USER from a second terminal and re-run ./bootstrap.sh --safe"
+    return 1
   fi
 
   fn="$(_module_function_name "$id" "check")"
-  local check_rc=0
   if ((BOOTSTRAP_FORCE)); then
     check_rc=1
     log_debug "force mode: ignoring check()"
@@ -188,28 +185,44 @@ runner_run_module()
   if ((check_rc == 0)); then
     log_debug "$id already satisfied; skipping install"
   else
+    bootstrap_transaction_begin "$id"
     fn="$(_module_function_name "$id" "install")"
-    if ! "$fn"; then
+    if "$fn"; then
+      rc=0
+    else
+      rc=$?
+    fi
+    if ((rc != 0)); then
       log_error "$id install failed"
+      bootstrap_transaction_abort || true
       local rb_fn
       rb_fn="$(_module_function_name "$id" "rollback")"
       "$rb_fn" 2>/dev/null || true
-      return 1
+      return "$rc"
     fi
+
     fn="$(_module_function_name "$id" "validate")"
-    if ! "$fn"; then
+    if "$fn"; then
+      rc=0
+    else
+      rc=$?
+    fi
+    if ((rc != 0)); then
       log_error "$id validate failed"
+      bootstrap_transaction_abort || true
       local rb_fn2
       rb_fn2="$(_module_function_name "$id" "rollback")"
       "$rb_fn2" 2>/dev/null || true
-      return 1
+      return "$rc"
     fi
   fi
+
   # Only auto-record if the module didn't record its own status (e.g. 20-users
   # records 'awaiting_admin_validation' then 'admin_validated' to gate stage 2).
   if [[ ! -f "$BOOTSTRAP_STATE/${id}.state" ]]; then
     runner_record_state "$id" "ok"
   fi
+  bootstrap_transaction_commit
   log_success "$id done"
 }
 

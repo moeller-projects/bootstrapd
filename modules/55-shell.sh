@@ -43,21 +43,21 @@ _install_starship()
     return 0
   fi
   log_info "installing starship"
+  bootstrap_action_confirm "install Starship from a remote archive" 0 || return 1
   if ((BOOTSTRAP_DRY_RUN)); then
     return 0
   fi
   local tmp
   tmp="$(mktemp -d)"
-  curl --fail --location --silent --show-error --connect-timeout 15 --max-time 300 \
+  if ! curl --fail --location --silent --show-error --connect-timeout 15 --max-time 300 \
     -o "$tmp/starship.tar.gz" \
-    https://github.com/starship/starship/releases/latest/download/starship-x86_64-unknown-linux-gnu.tar.gz ||
-    curl --fail --location --silent --show-error --connect-timeout 15 --max-time 300 \
+    https://github.com/starship/starship/releases/latest/download/starship-x86_64-unknown-linux-gnu.tar.gz &&
+    ! curl --fail --location --silent --show-error --connect-timeout 15 --max-time 300 \
       -o "$tmp/starship.tar.gz" \
-      https://github.com/starship/starship/releases/latest/download/starship-aarch64-unknown-linux-gnu.tar.gz ||
-    {
-      rm -rf "$tmp"
-      return 1
-    }
+      https://github.com/starship/starship/releases/latest/download/starship-aarch64-unknown-linux-gnu.tar.gz; then
+    rm -rf "$tmp"
+    return 1
+  fi
   tar -xzf "$tmp/starship.tar.gz" -C "$tmp"
   install -m 0755 "$tmp/starship" /usr/local/bin/starship
   rm -rf "$tmp"
@@ -69,6 +69,7 @@ _install_yq()
     return 0
   fi
   log_info "installing yq"
+  bootstrap_action_confirm "install yq from a remote archive" 0 || return 1
   if ((BOOTSTRAP_DRY_RUN)); then
     return 0
   fi
@@ -79,8 +80,11 @@ _install_yq()
     x86_64) arch=amd64 ;;
     aarch64) arch=arm64 ;;
   esac
-  curl --fail --location --silent --show-error --connect-timeout 15 --max-time 300 \
-    -o "$tmp/yq" "https://github.com/mikefarah/yq/releases/latest/download/yq_linux_${arch}"
+  if ! curl --fail --location --silent --show-error --connect-timeout 15 --max-time 300 \
+    -o "$tmp/yq" "https://github.com/mikefarah/yq/releases/latest/download/yq_linux_${arch}"; then
+    rm -rf "$tmp"
+    return 1
+  fi
   install -m 0755 "$tmp/yq" /usr/local/bin/yq
   rm -rf "$tmp"
 }
@@ -174,7 +178,7 @@ mod_55_shell_install()
   # Some tools need extra pkg names depending on distro
   for pkg in "${SHELL_PACKAGES_EXTRA[@]}"; do
     if ! dpkg-query -W -f='${Status}' "$pkg" 2>/dev/null | grep -q '^install ok installed$'; then
-      ensure_packages "$pkg" || log_warn "could not install $pkg from apt; will fall back"
+      ensure_packages "$pkg" || return 1
     fi
   done
 
@@ -192,8 +196,9 @@ mod_55_shell_install()
       _write_zshrc "$home"
       # Set zsh as the admin login shell only if explicitly enabled.
       if bootstrap_config_bool ENABLE_ZSH_DEFAULT; then
+        bootstrap_action_confirm "set ${admin}'s login shell to zsh" 0 || return 1
         if ((!BOOTSTRAP_DRY_RUN)); then
-          chsh -s /usr/bin/zsh "$admin" 2>/dev/null || true
+          chsh -s /usr/bin/zsh "$admin" || return 1
         fi
       fi
     fi

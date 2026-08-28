@@ -55,9 +55,17 @@ fs_atomic_write()
 fs_copy()
 {
   local src="$1" dst="$2"
+  bootstrap_action_confirm "copy file: $src -> $dst" 1 || return 1
+  ((BOOTSTRAP_ACTION_SKIPPED)) && return 0
   if ((BOOTSTRAP_DRY_RUN)); then
     log_info "would cp $src $dst"
     return 0
+  fi
+  if [[ -e "$dst" || -L "$dst" ]]; then
+    fs_backup_file "$dst" >/dev/null || true
+    register_rollback "$dst" "fs_restore_backup <backup> $dst"
+  else
+    register_rollback "$dst" "rm -f -- $dst"
   fi
   fs_mkdir_p "$(dirname -- "$dst")"
   cp -f -- "$src" "$dst"
@@ -98,7 +106,7 @@ bootstrap_chown_if_root()
 fs_backup_file()
 {
   local path="$1"
-  if [[ ! -e "$path" ]]; then
+  if [[ ! -e "$path" && ! -L "$path" ]]; then
     return 1
   fi
   if ((BOOTSTRAP_DRY_RUN)); then
@@ -107,7 +115,7 @@ fs_backup_file()
   fi
   local bucket ts backup
   bucket="$(printf '%s' "$path" | sha1sum | awk '{print $1}')"
-  ts="$(date -u +'%Y%m%dT%H%M%SZ')"
+  ts="$(date -u +'%Y%m%dT%H%M%S%N')"
   local dir="$BOOTSTRAP_STATE/backups/$bucket"
   fs_mkdir_p "$dir"
   backup="$dir/$(basename -- "$path").$ts"

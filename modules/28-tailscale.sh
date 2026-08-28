@@ -18,6 +18,7 @@ mod_28_tailscale_dependencies()
 _install_tailscale()
 {
   local tmp
+  bootstrap_action_confirm "install Tailscale from tailscale.com" 0 || return 1
   tmp="$(mktemp -d)"
   if ((BOOTSTRAP_DRY_RUN)); then
     log_info "would install Tailscale via tailscale.com/install.sh"
@@ -25,15 +26,15 @@ _install_tailscale()
     return 0
   fi
 
-  curl --fail --location --silent --show-error --connect-timeout 15 --max-time 600 \
-    -o "$tmp/install.sh" -- "https://tailscale.com/install.sh" || {
+  if ! curl --fail --location --silent --show-error --connect-timeout 15 --max-time 600 \
+    -o "$tmp/install.sh" -- "https://tailscale.com/install.sh"; then
     rm -rf "$tmp"
     return 1
-  }
-  sh "$tmp/install.sh" || {
+  fi
+  if ! sh "$tmp/install.sh"; then
     rm -rf "$tmp"
     return 1
-  }
+  fi
   rm -rf "$tmp"
 }
 
@@ -63,6 +64,7 @@ mod_28_tailscale_install()
   fi
 
   local hostname="${HOSTNAME:-$(hostname)}"
+  bootstrap_action_confirm "enroll Tailscale" 0 || return 1
   if [[ -n "${TAILSCALE_AUTH_KEY:-}" ]]; then
     log_info "enrolling Tailscale with auth key"
     tailscale up --hostname="$hostname" --accept-dns=false --authkey="$TAILSCALE_AUTH_KEY"

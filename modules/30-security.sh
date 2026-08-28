@@ -84,7 +84,6 @@ mod_30_security_install()
   log_info "stage 2: hardening SSH"
   # Backup and patch sshd_config.
   local cfg="/etc/ssh/sshd_config"
-  fs_backup_file "$cfg" >/dev/null || true
   for line in "${SSHD_HARDENING_LINES[@]}"; do
     ensure_line "$cfg" "$line"
   done
@@ -105,13 +104,14 @@ mod_30_security_install()
     log_debug "ufw already allows ${port}/tcp"
   else
     log_info "ufw: allowing ${port}/tcp"
+    bootstrap_action_confirm "allow SSH port ${port}/tcp in UFW" 0 || return 1
     if ((!BOOTSTRAP_DRY_RUN)); then
       ufw allow "${port}/tcp"
     fi
   fi
   ensure_service_enabled ufw
-  # Enable without prompting.
   if ((!BOOTSTRAP_DRY_RUN)); then
+    bootstrap_action_confirm "enable UFW firewall" 0 || return 1
     yes | ufw enable >/dev/null 2>&1 || ufw --force enable
   fi
 
@@ -149,7 +149,8 @@ bantime = 3600
     ensure_line /etc/sysctl.d/99-bootstrapx.conf "$line"
   done
   if ((!BOOTSTRAP_DRY_RUN)); then
-    sysctl --system >/dev/null 2>&1 || true
+    bootstrap_action_confirm "reload sysctl configuration" 0 || return 1
+    sysctl --system || return 1
   fi
 
   log_info "stage 2: auditd + needrestart"

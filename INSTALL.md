@@ -81,6 +81,14 @@ Produces a human-readable and a machine-readable report (`state/doctor.json`).
 
 Re-running `./bootstrap.sh --safe` is the upgrade path. Each module's `check()` decides whether anything needs to change; untouched state is left alone.
 
+For a manually controlled upgrade:
+
+```bash
+sudo ./bootstrap.sh apply --interactive --safe
+```
+
+BootstrapX asks before each pending mutation. Answer `y` to execute, `s` to skip reversible work, or `q` to abort and roll back the current module transaction. Non-reversible operations display an additional warning.
+
 ## Dry-run
 
 ```bash

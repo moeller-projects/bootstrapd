@@ -3,7 +3,8 @@
 # These tests build a minimal sandbox in TEST_TMPDIR and exercise the helpers
 # without touching the host filesystem outside that directory.
 
-setup() {
+setup()
+{
   TEST_TMPDIR="$(mktemp -d)"
   export BOOTSTRAP_STATE="$TEST_TMPDIR/state"
   export BOOTSTRAP_ROOT="$TEST_TMPDIR"
@@ -26,7 +27,8 @@ setup() {
   BOOTSTRAP_DEBUG=0
 }
 
-teardown() {
+teardown()
+{
   rm -rf "$TEST_TMPDIR"
 }
 
@@ -63,13 +65,13 @@ teardown() {
 }
 
 @test "ensure_line appends when missing" {
-  printf '' > "$TEST_TMPDIR/conf"
+  printf '' >"$TEST_TMPDIR/conf"
   ensure_line "$TEST_TMPDIR/conf" "PermitRootLogin no"
   grep -qxF "PermitRootLogin no" "$TEST_TMPDIR/conf"
 }
 
 @test "ensure_line replaces existing key" {
-  printf 'PermitRootLogin yes\nOther 1\n' > "$TEST_TMPDIR/conf"
+  printf 'PermitRootLogin yes\nOther 1\n' >"$TEST_TMPDIR/conf"
   ensure_line "$TEST_TMPDIR/conf" "PermitRootLogin no"
   grep -qxF "PermitRootLogin no" "$TEST_TMPDIR/conf"
   grep -qxF "Other 1" "$TEST_TMPDIR/conf"
@@ -112,12 +114,24 @@ teardown() {
 
 @test "rollback registry records and replays" {
   touch "$TEST_TMPDIR/conf"
-  echo "original" > "$TEST_TMPDIR/conf"
+  echo "original" >"$TEST_TMPDIR/conf"
   fs_backup_file "$TEST_TMPDIR/conf" >/dev/null
   register_rollback "$TEST_TMPDIR/conf" "fs_restore_backup <backup> $TEST_TMPDIR/conf"
-  echo "newcontent" > "$TEST_TMPDIR/conf"
+  echo "newcontent" >"$TEST_TMPDIR/conf"
   replay_rollback
   [[ "$(cat "$TEST_TMPDIR/conf")" == "original" ]]
+}
+
+@test "rollback restores the exact path when basenames match" {
+  mkdir -p "$TEST_TMPDIR/one" "$TEST_TMPDIR/two"
+  printf 'one' >"$TEST_TMPDIR/one/config"
+  printf 'two' >"$TEST_TMPDIR/two/config"
+  fs_backup_file "$TEST_TMPDIR/one/config" >/dev/null
+  register_rollback "$TEST_TMPDIR/one/config" "fs_restore_backup <backup> $TEST_TMPDIR/one/config"
+  printf 'changed' >"$TEST_TMPDIR/one/config"
+  replay_rollback
+  [[ "$(cat "$TEST_TMPDIR/one/config")" == "one" ]]
+  [[ "$(cat "$TEST_TMPDIR/two/config")" == "two" ]]
 }
 
 @test "dry-run mode prints but does not write" {
@@ -127,7 +141,7 @@ teardown() {
 }
 
 @test "tpl_render_file expands variables" {
-  cat > "$TEST_TMPDIR/in.tpl" <<'EOF'
+  cat >"$TEST_TMPDIR/in.tpl" <<'EOF'
 host=${HOSTNAME:-default}
 EOF
   HOSTNAME=myhost tpl_render_file "$TEST_TMPDIR/in.tpl" "$TEST_TMPDIR/out"
@@ -135,7 +149,7 @@ EOF
 }
 
 @test "ensure_environment_variable sets a key" {
-  ensure_environment_variable BOOTSTRAP_TEST_VAR hello /etc/environment 2>/dev/null || \
+  ensure_environment_variable BOOTSTRAP_TEST_VAR hello /etc/environment 2>/dev/null ||
     ensure_environment_variable BOOTSTRAP_TEST_VAR hello "$TEST_TMPDIR/env"
   if [[ -f "$TEST_TMPDIR/env" ]]; then
     grep -qF "BOOTSTRAP_TEST_VAR=hello" "$TEST_TMPDIR/env"
@@ -160,11 +174,16 @@ EOF
 }
 
 @test "user_create reuses an existing same-named group" {
-  user_exists() { return 1; }
-  group_exists() {
+  user_exists()
+  {
+    return 1
+  }
+  group_exists()
+  {
     [[ "$1" == "admin" ]]
   }
-  useradd() {
+  useradd()
+  {
     printf '%s\n' "$*"
   }
 
@@ -173,14 +192,13 @@ EOF
   grep -qF -- "--gid admin" <<<"$out"
 }
 
-
 @test "ensure_mount appends fstab entries" {
   skip "ensure_mount writes to /etc/fstab; requires root"
   fstab="$TEST_TMPDIR/fstab"
-  : > "$fstab"
+  : >"$fstab"
   ensure_directory /etc
   cp "$fstab" /tmp/fstab.bak 2>/dev/null || true
-  : > /etc/fstab
+  : >/etc/fstab
   ensure_mount /dev/sdb1 /mnt/data ext4 defaults 0 2
   cp /etc/fstab "$fstab"
   grep -qF "/dev/sdb1 /mnt/data ext4 defaults 0 2" "$fstab"

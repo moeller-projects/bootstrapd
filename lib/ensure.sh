@@ -20,6 +20,8 @@ ensure_package()
     return 0
   fi
   log_info "installing package: $name"
+  bootstrap_action_confirm "install package: $name" 0 || return 1
+  ((BOOTSTRAP_ACTION_SKIPPED)) && return 0
   pkg_install "$name"
 }
 
@@ -35,6 +37,8 @@ ensure_packages()
     return 0
   fi
   log_info "installing packages: ${missing[*]}"
+  bootstrap_action_confirm "install packages: ${missing[*]}" 0 || return 1
+  ((BOOTSTRAP_ACTION_SKIPPED)) && return 0
   pkg_install_many "${missing[@]}"
 }
 
@@ -47,6 +51,8 @@ ensure_repo()
     return 0
   fi
   log_info "adding apt repo: $name ($uri)"
+  bootstrap_action_confirm "add apt repository: $name" 1 || return 1
+  ((BOOTSTRAP_ACTION_SKIPPED)) && return 0
   pkg_repo_add "$uri" "$name" "$signed_by"
 }
 
@@ -58,6 +64,8 @@ ensure_gpg_key()
     return 0
   fi
   log_info "fetching GPG key: $url"
+  bootstrap_action_confirm "fetch GPG key: $dest" 1 || return 1
+  ((BOOTSTRAP_ACTION_SKIPPED)) && return 0
   pkg_gpg_key_install "$url" "$dest"
 }
 
@@ -71,6 +79,8 @@ ensure_user()
     return 0
   fi
   log_info "creating user: $name"
+  bootstrap_action_confirm "create user: $name" 0 || return 1
+  ((BOOTSTRAP_ACTION_SKIPPED)) && return 0
   user_create "$name" "$home" "$shell"
 }
 
@@ -82,6 +92,8 @@ ensure_group()
     return 0
   fi
   log_info "creating group: $name"
+  bootstrap_action_confirm "create group: $name" 0 || return 1
+  ((BOOTSTRAP_ACTION_SKIPPED)) && return 0
   group_create "$name"
 }
 
@@ -93,6 +105,8 @@ ensure_user_in_group()
     return 0
   fi
   log_info "adding $user to group $group"
+  bootstrap_action_confirm "add $user to group $group" 0 || return 1
+  ((BOOTSTRAP_ACTION_SKIPPED)) && return 0
   user_add_to_group "$user" "$group"
 }
 
@@ -110,9 +124,12 @@ ensure_directory()
     return 0
   fi
   log_info "creating directory: $dir (mode $mode, owner $owner)"
+  bootstrap_action_confirm "create directory: $dir" 1 || return 1
+  ((BOOTSTRAP_ACTION_SKIPPED)) && return 0
   if ((BOOTSTRAP_DRY_RUN)); then
     return 0
   fi
+  register_rollback "$dir" "rmdir -- $dir"
   mkdir -p -- "$dir"
   chmod "$mode" -- "$dir"
   bootstrap_chown_if_root -- "$owner" "$dir"
@@ -130,10 +147,19 @@ ensure_file()
   else
     log_info "writing file: $path"
   fi
+  bootstrap_action_confirm "write file: $path" 1 || return 1
+  ((BOOTSTRAP_ACTION_SKIPPED)) && return 0
   if ((BOOTSTRAP_DRY_RUN)); then
     return 0
   fi
-  fs_backup_file "$path" >/dev/null || true
+  local existed=0
+  fs_file_exists "$path" && existed=1
+  if ((existed)); then
+    fs_backup_file "$path" >/dev/null || true
+    register_rollback "$path" "fs_restore_backup <backup> $path"
+  else
+    register_rollback "$path" "rm -f -- $path"
+  fi
   local dir tmp
   dir="$(dirname -- "$path")"
   fs_mkdir_p "$dir"
@@ -142,7 +168,6 @@ ensure_file()
   chmod "$mode" "$tmp"
   bootstrap_chown_if_root -- "$owner" "$tmp"
   mv -f -- "$tmp" "$path"
-  register_rollback "$path" "fs_restore_backup <backup> $path"
 }
 
 ensure_template()
@@ -155,9 +180,8 @@ ensure_template()
     return 0
   fi
   log_info "rendering template: $src -> $dest"
-  if ((BOOTSTRAP_DRY_RUN)); then
-    return 0
-  fi
+  bootstrap_action_confirm "render template: $src -> $dest" 1 || return 1
+  ((BOOTSTRAP_ACTION_SKIPPED)) && return 0
   tpl_render_file "$src" "$dest" "$mode"
   chown -- "$owner" "$dest"
 }
@@ -172,15 +196,21 @@ ensure_line()
     return 0
   fi
   log_info "patching line in $path"
+  bootstrap_action_confirm "patch line in $path" 1 || return 1
+  ((BOOTSTRAP_ACTION_SKIPPED)) && return 0
   if ((BOOTSTRAP_DRY_RUN)); then
     return 0
   fi
-  fs_backup_file "$path" >/dev/null || true
+  if fs_file_exists "$path"; then
+    fs_backup_file "$path" >/dev/null || true
+    register_rollback "$path" "fs_restore_backup <backup> $path"
+  else
+    register_rollback "$path" "rm -f -- $path"
+  fi
   fs_mkdir_p "$(dirname -- "$path")"
   local tmp
   tmp="$(mktemp)"
   if [[ -f "$path" ]]; then
-    # Drop any existing line that starts with the same leading key (key = first token).
     local key
     key="${line%% *}"
     awk -v key="$key" 'BEGIN{OFS=""} !($1==key)' "$path" >"$tmp" || true
@@ -189,7 +219,6 @@ ensure_line()
   fi
   printf '%s\n' "$line" >>"$tmp"
   mv -f -- "$tmp" "$path"
-  register_rollback "$path" "fs_restore_backup <backup> $path"
 }
 
 # ensure_block FILE MARKER TEXT — replaces text between # BEGIN MARKER / # END MARKER
@@ -205,12 +234,23 @@ ${end}"
   if fs_file_exists "$path" &&
     grep -qF "$begin" -- "$path" &&
     grep -qF "$end" -- "$path"; then
-    if ((BOOTSTRAP_DRY_RUN)); then
-      log_info "would refresh block $marker in $path"
-      return 0
-    fi
     log_info "refreshing block $marker in $path"
+  else
+    log_info "appending block $marker to $path"
+  fi
+  bootstrap_action_confirm "update block $marker in $path" 1 || return 1
+  ((BOOTSTRAP_ACTION_SKIPPED)) && return 0
+  if ((BOOTSTRAP_DRY_RUN)); then
+    return 0
+  fi
+  if fs_file_exists "$path"; then
     fs_backup_file "$path" >/dev/null || true
+    register_rollback "$path" "fs_restore_backup <backup> $path"
+  else
+    register_rollback "$path" "rm -f -- $path"
+  fi
+  if grep -qF "$begin" -- "$path" 2>/dev/null &&
+    grep -qF "$end" -- "$path" 2>/dev/null; then
     local tmp
     tmp="$(mktemp)"
     awk -v b="$begin" -v e="$end" -v nb="$block" '
@@ -220,16 +260,9 @@ ${end}"
       {print}
     ' "$path" >"$tmp"
     mv -f -- "$tmp" "$path"
-    register_rollback "$path" "fs_restore_backup <backup> $path"
-    return 0
+  else
+    printf '\n%s\n' "$block" >>"$path"
   fi
-  log_info "appending block $marker to $path"
-  if ((BOOTSTRAP_DRY_RUN)); then
-    return 0
-  fi
-  fs_backup_file "$path" >/dev/null || true
-  printf '\n%s\n' "$block" >>"$path"
-  register_rollback "$path" "fs_restore_backup <backup> $path"
 }
 
 ensure_symlink()
@@ -240,11 +273,19 @@ ensure_symlink()
     return 0
   fi
   log_info "creating symlink: $link -> $target"
+  bootstrap_action_confirm "create symlink: $link -> $target" 1 || return 1
+  ((BOOTSTRAP_ACTION_SKIPPED)) && return 0
   if ((BOOTSTRAP_DRY_RUN)); then
     return 0
   fi
+  if [[ -e "$link" || -L "$link" ]]; then
+    fs_backup_file "$link" >/dev/null || true
+    register_rollback "$link" "fs_restore_backup <backup> $link"
+    rm -f -- "$link"
+  else
+    register_rollback "$link" "rm -f -- $link"
+  fi
   fs_mkdir_p "$(dirname -- "$link")"
-  [[ -e "$link" || -L "$link" ]] && rm -f -- "$link"
   ln -s -- "$target" "$link"
 }
 
@@ -259,14 +300,19 @@ ensure_permission()
     return 0
   fi
   log_info "fixing permission on $path ($cur_mode -> $mode${owner:+,$cur_owner -> $owner})"
+  bootstrap_action_confirm "fix permission: $path" 1 || return 1
+  ((BOOTSTRAP_ACTION_SKIPPED)) && return 0
   if ((BOOTSTRAP_DRY_RUN)); then
     return 0
+  fi
+  register_rollback "$path" "chmod $cur_mode -- $path"
+  if bootstrap_system_is_root && [[ -n "$cur_owner" ]]; then
+    register_rollback "$path" "chown $cur_owner $path"
   fi
   chmod "$mode" -- "$path"
   if [[ -n "$owner" ]]; then
     bootstrap_chown_if_root -- "$owner" "$path"
   fi
-  return 0
 }
 
 # ---------- services ----------
@@ -279,17 +325,28 @@ ensure_service_enabled()
     return 0
   fi
   log_info "enabling service: $name"
+  bootstrap_action_confirm "enable service: $name" 1 || return 1
+  ((BOOTSTRAP_ACTION_SKIPPED)) && return 0
+  register_rollback "$name" "svc_disable $name"
   svc_enable "$name"
 }
 
 ensure_service_disabled()
 {
-  local name="$1"
-  if ! svc_enabled "$name" && ! svc_active "$name"; then
+  local name="$1" was_enabled=0 was_active=0
+  svc_enabled "$name" && was_enabled=1
+  svc_active "$name" && was_active=1
+  if ((!was_enabled && !was_active)); then
     log_debug "service already disabled: $name"
     return 0
   fi
   log_info "disabling service: $name"
+  bootstrap_action_confirm "disable service: $name" 1 || return 1
+  ((BOOTSTRAP_ACTION_SKIPPED)) && return 0
+  ((was_enabled)) && register_rollback "$name" "svc_enable $name" ||
+    register_rollback "$name" "svc_disable $name"
+  ((was_active)) && register_rollback "$name" "svc_start $name" ||
+    register_rollback "$name" "svc_stop $name"
   svc_disable "$name"
 }
 
@@ -301,6 +358,9 @@ ensure_service_running()
     return 0
   fi
   log_info "starting service: $name"
+  bootstrap_action_confirm "start service: $name" 1 || return 1
+  ((BOOTSTRAP_ACTION_SKIPPED)) && return 0
+  register_rollback "$name" "svc_stop $name"
   svc_start "$name"
 }
 
@@ -308,6 +368,8 @@ ensure_service_running()
 ensure_service_sshd_reload()
 {
   log_info "validating and reloading sshd"
+  bootstrap_action_confirm "reload SSH service" 1 || return 1
+  ((BOOTSTRAP_ACTION_SKIPPED)) && return 0
   sshd_reload_safely
 }
 
@@ -323,10 +385,13 @@ ensure_sysctl()
     return 0
   fi
   log_info "setting sysctl $key = $value"
+  bootstrap_action_confirm "set sysctl: $key = $value" 1 || return 1
+  ((BOOTSTRAP_ACTION_SKIPPED)) && return 0
   if ((BOOTSTRAP_DRY_RUN)); then
     return 0
   fi
   local conf="/etc/sysctl.d/99-bootstrapx.conf"
+  [[ -n "$cur" ]] && register_rollback "$key" "sysctl -w $key=$cur"
   ensure_line "$conf" "$key = $value"
   sysctl -w "$key=$value" >/dev/null
 }
@@ -341,9 +406,12 @@ ensure_hostname()
     return 0
   fi
   log_info "setting hostname: $name"
+  bootstrap_action_confirm "set hostname: $name" 1 || return 1
+  ((BOOTSTRAP_ACTION_SKIPPED)) && return 0
   if ((BOOTSTRAP_DRY_RUN)); then
     return 0
   fi
+  register_rollback "$name" "hostnamectl set-hostname $cur"
   hostnamectl set-hostname "$name"
 }
 
@@ -357,8 +425,16 @@ ensure_timezone()
     return 0
   fi
   log_info "setting timezone: $tz"
+  bootstrap_action_confirm "set timezone: $tz" 1 || return 1
+  ((BOOTSTRAP_ACTION_SKIPPED)) && return 0
   if ((BOOTSTRAP_DRY_RUN)); then
     return 0
+  fi
+  if [[ -e "$cur" || -L "$cur" ]]; then
+    fs_backup_file "$cur" >/dev/null || true
+    register_rollback "$cur" "fs_restore_backup <backup> $cur"
+  else
+    register_rollback "$cur" "rm -f -- $cur"
   fi
   ln -sf -- "$want" "$cur"
   dpkg-reconfigure -f noninteractive tzdata >/dev/null 2>&1 || true
@@ -372,6 +448,8 @@ ensure_locale()
     return 0
   fi
   log_info "generating locale: $loc"
+  bootstrap_action_confirm "generate locale: $loc" 0 || return 1
+  ((BOOTSTRAP_ACTION_SKIPPED)) && return 0
   if ((BOOTSTRAP_DRY_RUN)); then
     return 0
   fi
@@ -392,6 +470,8 @@ ensure_cron()
     return 0
   fi
   log_info "installing cron for $user: $spec"
+  bootstrap_action_confirm "install cron for $user: $spec" 0 || return 1
+  ((BOOTSTRAP_ACTION_SKIPPED)) && return 0
   if ((BOOTSTRAP_DRY_RUN)); then
     return 0
   fi
@@ -405,9 +485,10 @@ ensure_cron()
 
 ensure_timer()
 {
-  # Best-effort: defers to the calling module to write the unit file, then enables+starts.
   local unit="$1"
   log_info "ensuring timer: $unit"
+  bootstrap_action_confirm "enable timer: $unit" 0 || return 1
+  ((BOOTSTRAP_ACTION_SKIPPED)) && return 0
   if ((BOOTSTRAP_DRY_RUN)); then
     return 0
   fi
@@ -427,19 +508,30 @@ ensure_environment_variable()
       return 0
     fi
     log_info "updating env $name"
+  else
+    log_info "adding env $name"
+  fi
+  bootstrap_action_confirm "set environment variable: $name" 1 || return 1
+  ((BOOTSTRAP_ACTION_SKIPPED)) && return 0
+  if ((BOOTSTRAP_DRY_RUN)); then
+    return 0
+  fi
+  if [[ -f "$scope" ]]; then
     fs_backup_file "$scope" >/dev/null || true
+    register_rollback "$scope" "fs_restore_backup <backup> $scope"
+  else
+    register_rollback "$scope" "rm -f -- $scope"
+  fi
+  if grep -qE "^${name}=" "$scope" 2>/dev/null; then
     awk -v n="$name" -v v="$value" '
       BEGIN{FS="="; OFS="="}
       $1==n {print n, v; next}
       {print}
     ' "$scope" >"${scope}.tmp"
     mv -f -- "${scope}.tmp" "$scope"
-    register_rollback "$scope" "fs_restore_backup <backup> $scope"
   else
-    log_info "adding env $name"
-    fs_backup_file "$scope" >/dev/null || true
+    fs_mkdir_p "$(dirname -- "$scope")"
     printf '\n%s=%s\n' "$name" "$value" >>"$scope"
-    register_rollback "$scope" "fs_restore_backup <backup> $scope"
   fi
 }
 
@@ -455,11 +547,20 @@ ensure_mount()
     return 0
   fi
   log_info "adding fstab mount: $entry"
+  bootstrap_action_confirm "add mount: $entry" 1 || return 1
+  ((BOOTSTRAP_ACTION_SKIPPED)) && return 0
   if ((BOOTSTRAP_DRY_RUN)); then
     return 0
   fi
-  fs_backup_file "$fstab" >/dev/null || true
+  if [[ -f "$fstab" ]]; then
+    fs_backup_file "$fstab" >/dev/null || true
+    register_rollback "$fstab" "fs_restore_backup <backup> $fstab"
+  else
+    register_rollback "$fstab" "rm -f -- $fstab"
+  fi
   printf '%s\n' "$entry" >>"$fstab"
-  register_rollback "$fstab" "fs_restore_backup <backup> $fstab"
+  if [[ ! -d "$target" ]]; then
+    register_rollback "$target" "rmdir -- $target"
+  fi
   fs_mkdir_p "$target"
 }

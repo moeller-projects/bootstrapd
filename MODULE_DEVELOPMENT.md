@@ -39,9 +39,10 @@ mod_NN_rollback()     { ... }                           # undo install()
 
 ### `install()` semantics
 
-- Always go through `ensure_*` helpers. Never call `apt`, `systemctl`, `useradd`, `cp`, `mv`, or `echo >>` directly.
-- If you must back up a file before editing, call `backup_file PATH` and `register_rollback PATH BACKUP`. The framework's rollback will replay those.
-- Wrap risky operations in `with_rollback_on_failure ... || return 1`. The runner's trap will fire `rollback` automatically on failure.
+- Always go through `ensure_*` helpers or `bootstrap_action_confirm` for direct operations.
+- Reversible actions MUST register an exact inverse before mutation.
+- New resources MUST register a removal inverse.
+- Non-reversible operations, such as arbitrary remote installers and package upgrades, MUST use a non-reversible action prompt and return failure instead of silently continuing.
 
 ### `validate()` semantics
 
@@ -51,7 +52,7 @@ mod_NN_rollback()     { ... }                           # undo install()
 
 ### `rollback()` semantics
 
-- Restore every backup registered with `register_rollback` and remove any state the module created (files outside `state/`, users, packages).
+- Restore every transaction backup registered with `register_rollback` and remove state created by the module.
 - Be tolerant: if the rollback target is already gone, do not error.
 - Run in reverse order if there are multiple steps.
 

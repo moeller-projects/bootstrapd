@@ -9,9 +9,10 @@ The framework's defenses:
 1. **`sshd -t` before any restart.** Any change to `/etc/ssh/sshd_config` is validated by running `sshd -t`. A non-zero exit aborts the change before the service is reloaded.
 2. **Staged lockout prevention.** Stage 1 ends with root login still enabled. Stage 2 only disables root after the runner has confirmed the admin user exists, has an `authorized_keys`, has correct permissions, has working sudo, and (best effort) has logged in successfully.
 3. **Defensive sudoers.** The admin user gets passwordless sudo only from the admin group, only with a timestamp timeout (default 15 minutes), only via a fully-qualified `/etc/sudoers.d/admin` snippet that sudoers parses cleanly.
-4. **Backup-then-mutate.** Every file change goes through `backup_file` and `register_rollback` before the write happens. A failed write rolls back.
-5. **`--safe` is the default.** `--force` must be passed explicitly to skip the safety prompts; even with `--force`, the SSH and root-login gates still apply.
-6. **Dry-run.** `--dry-run` is a hard read-only path — no `install()` ever mutates state in dry-run mode.
+4. **Transactional mutation.** Reversible actions register an exact inverse before mutation. Failed actions and failed module validation replay the current module transaction in reverse order.
+5. **`--safe` is the default.** `--force` must be passed explicitly to re-run modules, but it does not bypass the SSH and root-login gates.
+6. **Interactive control.** `--interactive` confirms each pending mutation. Non-reversible actions display a warning and require explicit confirmation.
+7. **Dry-run.** `--dry-run` is a hard read-only path — no `install()` ever mutates state in dry-run mode.
 
 ## Safe bootstrap flow
 

@@ -80,15 +80,19 @@ sudoers_install_snippet()
     log_info "would write $path"
     return 0
   fi
-  fs_backup_file "$path" >/dev/null || true
+  bootstrap_action_confirm "write sudoers snippet: $path" 1 || return 1
+  if [[ -e "$path" || -L "$path" ]]; then
+    fs_backup_file "$path" >/dev/null || true
+    register_rollback "$path" "fs_restore_backup <backup> $path"
+  else
+    register_rollback "$path" "rm -f -- $path"
+  fi
   fs_atomic_write "$path" "$content"
   chmod 0440 -- "$path"
   if ! visudo -c -f "$path" >/dev/null; then
     log_error "sudoers snippet invalid: $path"
-    fs_restore_backup "$(ls -1t "$BOOTSTRAP_STATE/backups/"*"/${user}".* 2>/dev/null | head -1)" "$path" 2>/dev/null || rm -f -- "$path"
     return 1
   fi
-  register_rollback "$path" "fs_restore_backup <backup> $path"
 }
 
 sudoers_remove_snippet()
@@ -107,19 +111,22 @@ ssh_install_authorized_keys()
 {
   local user="$1"
   shift
-  local home key_file
+  local home key_file ssh_dir
   home="$(getent passwd "$user" | cut -d: -f6)"
   if [[ -z "$home" ]]; then
     log_error "no home for user: $user"
     return 1
   fi
   key_file="$home/.ssh/authorized_keys"
+  ssh_dir="$home/.ssh"
   if ((BOOTSTRAP_DRY_RUN)); then
     log_info "would write $key_file"
     return 0
   fi
-  fs_mkdir_p "$home/.ssh"
-  chmod 0700 "$home/.ssh"
+  bootstrap_action_confirm "install SSH keys for $user" 1 || return 1
+  [[ -d "$ssh_dir" ]] || register_rollback "$ssh_dir" "rmdir -- $ssh_dir"
+  fs_mkdir_p "$ssh_dir"
+  chmod 0700 "$ssh_dir"
   local tmp
   tmp="$(mktemp)"
   local k
@@ -128,11 +135,15 @@ ssh_install_authorized_keys()
     printf '%s\n' "$k" >>"$tmp"
   done
   if [[ -s "$tmp" ]]; then
-    fs_backup_file "$key_file" >/dev/null || true
+    if [[ -e "$key_file" || -L "$key_file" ]]; then
+      fs_backup_file "$key_file" >/dev/null || true
+      register_rollback "$key_file" "fs_restore_backup <backup> $key_file"
+    else
+      register_rollback "$key_file" "rm -f -- $key_file"
+    fi
     cp -f -- "$tmp" "$key_file"
     chmod 0600 "$key_file"
     chown -R "$user:$user" "$home/.ssh"
-    register_rollback "$key_file" "fs_restore_backup <backup> $key_file"
   fi
   rm -f -- "$tmp"
 }

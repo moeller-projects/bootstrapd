@@ -78,9 +78,15 @@ pkg_repo_add()
     log_info "would write $path and apt-get update"
     return 0
   fi
-  fs_backup_file "$path" >/dev/null || true
+  local existed=0
+  [[ -e "$path" || -L "$path" ]] && existed=1
+  if ((existed)); then
+    fs_backup_file "$path" >/dev/null || true
+    register_rollback "$path" "fs_restore_backup <backup> $path"
+  else
+    register_rollback "$path" "rm -f -- $path"
+  fi
   fs_atomic_write "$path" "$body"
-  register_rollback "$path" "fs_restore_backup <backup> $path"
   apt-get update
 }
 
@@ -91,6 +97,12 @@ pkg_gpg_key_install()
   if ((BOOTSTRAP_DRY_RUN)); then
     log_info "would fetch GPG key $url -> $dest"
     return 0
+  fi
+  if [[ -e "$dest" || -L "$dest" ]]; then
+    fs_backup_file "$dest" >/dev/null || true
+    register_rollback "$dest" "fs_restore_backup <backup> $dest"
+  else
+    register_rollback "$dest" "rm -f -- $dest"
   fi
   fs_mkdir_p /etc/apt/keyrings
   net_download "$url" "$dest" "0644"

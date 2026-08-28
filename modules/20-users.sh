@@ -69,9 +69,9 @@ _create_deploy_user()
 {
   local name="$1"
   ensure_user "$name" "/home/$name" "/usr/sbin/nologin"
-  # Lock the password; this account logs in via SSH key only (or not at all).
   if ((!BOOTSTRAP_DRY_RUN)); then
-    passwd -l "$name" >/dev/null 2>&1 || true
+    bootstrap_action_confirm "lock deploy password for $name" 0 || return 1
+    passwd -l "$name" >/dev/null 2>&1 || return 1
   fi
 }
 
@@ -79,9 +79,9 @@ _create_agent_user()
 {
   local name="$1"
   ensure_user "$name" "/srv/agent" "/usr/sbin/nologin"
-  # Lock password; no interactive login possible regardless.
   if ((!BOOTSTRAP_DRY_RUN)); then
-    passwd -l "$name" >/dev/null 2>&1 || true
+    bootstrap_action_confirm "lock agent password for $name" 0 || return 1
+    passwd -l "$name" >/dev/null 2>&1 || return 1
   fi
   # Agent must own its runtime dirs; create home with admin-readable group
   # so log shipping tools can read.

@@ -24,14 +24,16 @@ for each module (in order, gated by stage / --only):
    ├─ check()             ← returns 0 = already satisfied
    │                         1 = install() is required
    │                         2 = forced re-install
-   ├─ install()            ← only runs when check() ≠ 0
+   ├─ begin module transaction
+   ├─ install()            ← each mutation may prompt in --interactive
    │     │
-   │     ▼ every change goes through an ensure_* helper:
-   │       - backup existing file (lib/fs.sh → backup_file)
-   │       - register rollback (lib/rollback.sh → register)
+   │     ▼ each reversible mutation:
+   │       - confirm action when interactive
+   │       - register exact inverse before mutation
    │       - apply change
    │       - log
-   ├─ validate()           ← must return 0 or rollback fires
+   ├─ validate()           ← failure aborts transaction
+   ├─ commit transaction
    └─ record state (state/<module>.state)
 ```
 
@@ -90,15 +92,13 @@ mod_NN_name_rollback()     { ... }                # undo install()
 
 ## Idempotency model
 
-Every mutation flows through an `ensure_*` helper. The helper:
+Every mutation flows through an `ensure_*` helper or an explicitly wrapped module action. The helper:
 
 1. Inspects current state.
 2. Returns immediately if the desired state is already met.
-3. Otherwise:
-   - Backs up the file being changed (if any).
-   - Registers a rollback.
-   - Applies the change.
-   - Verifies the change took effect.
+3. In interactive mode, requests an explicit decision.
+4. Registers an exact inverse before mutation.
+5. Applies the change and reports failure.
 
 Examples:
 
@@ -113,9 +113,9 @@ Examples:
 
 ## Rollback
 
-Every file backup is logged in `state/rollback.tsv`. On failure, the runner iterates that file in reverse and restores each backup. New backups take precedence; missing backups are skipped with a warning.
+Each module has a transaction. Registered actions replay in reverse order when an action or validation fails. Existing resources restore their exact prior state; newly created resources register a removal inverse. A successful validation commits and clears the transaction.
 
-`./bootstrap.sh rollback MODULE` rolls back only that module. `./bootstrap.sh rollback` rolls back everything in reverse order.
+`./bootstrap.sh rollback MODULE` rolls back only the requested module's retained records. `./bootstrap.sh rollback` rolls back everything available in reverse order.
 
 ## State
 
