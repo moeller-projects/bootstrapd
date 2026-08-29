@@ -2,7 +2,7 @@
 
 Idempotent, declarative, production-grade configuration management framework for Linux AI development servers, written in portable Bash.
 
-BootstrapX manages the **full lifecycle** of an Ubuntu 24.04 LTS or Debian 12 server: initial provisioning, ongoing reconciliation, validation, backup, and rollback. Every change goes through a single, tested set of helpers; every action is recorded; every failure is recoverable.
+BootstrapX manages the **full lifecycle** of an Ubuntu 24.04 LTS or Debian 12/13 server: initial provisioning, ongoing reconciliation, validation, backup, and rollback. Every change goes through a single, tested set of helpers; every action is recorded; every failure is recoverable.
 
 ```
 $ bootstrap status

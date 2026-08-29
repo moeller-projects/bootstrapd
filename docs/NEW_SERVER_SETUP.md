@@ -2,7 +2,7 @@
 
 ## How-to
 
-This guide shows the first-time bootstrap flow for a fresh Ubuntu 24.04 LTS or Debian 12 server.
+This guide shows the first-time bootstrap flow for a fresh Ubuntu 24.04 LTS or Debian 12/13 server.
 
 ## Prerequisites
 

@@ -4,7 +4,7 @@ BootstrapX is shipped as a directory of portable Bash files. There is no install
 
 ## Requirements
 
-- Bash ≥ 5.0 (Ubuntu 24.04 ships 5.2; Debian 12 ships 5.2)
+- Bash ≥ 5.0 (Ubuntu 24.04 and Debian 12/13 ship 5.2)
 - `apt` (provided by the target OS)
 - `systemctl` (provided by the target OS, which uses systemd)
 - `sshd`, `sshd -t` (provided by the target OS)

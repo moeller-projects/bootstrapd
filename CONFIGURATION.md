@@ -32,8 +32,8 @@ A working example is at [`examples/bootstrap.conf.example`](examples/bootstrap.c
 | `ENABLE_PODMAN` | bool | `true` | Install Podman, buildah, skopeo, configure rootless. |
 | `ENABLE_DOCKER` | bool | `false` | Install Docker CE. Podman remains the default. |
 | `ENABLE_GITHUB_CLI` | bool | `true` | Install `gh`. |
-| `NODE_VERSION` | major | `22` | Node.js LTS major version. |
-| `DOTNET_CHANNEL` | string | `9.0` | .NET SDK channel. |
+| `NODE_VERSION` | major | `26` | Node.js major version installed with fnm. |
+| `DOTNET_CHANNEL` | string | `10.0` | .NET SDK channel. |
 | `PYTHON_VERSION` | major.minor | `3.12` | Default Python. |
 
 ## AI tooling

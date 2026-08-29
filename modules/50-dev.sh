@@ -10,7 +10,7 @@ set -Eeuo pipefail
 
 mod_50_dev_description()
 {
-  echo "Language runtimes: Node LTS, Bun, Python, uv, pipx, .NET SDK"
+  echo "Language runtimes: Node via fnm, Bun, Python, uv, pipx, .NET SDK"
 }
 mod_50_dev_stage()
 {
@@ -23,11 +23,12 @@ mod_50_dev_dependencies()
 
 mod_50_dev_check()
 {
+  local node_major="${NODE_VERSION:-26}"
   command -v git >/dev/null || return 1 # 45-git should have installed it
   command -v node >/dev/null || return 1
+  [[ "$(node -v 2>/dev/null | cut -d. -f1 | tr -d v)" == "$node_major" ]] || return 1
   return 0
 }
-
 _install_gh_binary()
 {
   # _install_gh_binary REPO ASSET DEST
@@ -52,17 +53,112 @@ _install_gh_binary()
   rm -rf "$tmp"
 }
 
+_install_node_with_fnm()
+{
+  local node_major="$1"
+  local fnm_dir=/opt/fnm
+
+  ensure_packages libatomic1 unzip
+  ensure_directory "$fnm_dir" 0755 root:root
+  if [[ ! -x "$fnm_dir/fnm" ]]; then
+    log_info "installing fnm"
+    bootstrap_action_confirm "install fnm" 0 || return 1
+    ((BOOTSTRAP_ACTION_SKIPPED)) && return 0
+    if ((!BOOTSTRAP_DRY_RUN)) &&
+      ! curl --fail --location --silent --show-error \
+        --connect-timeout 15 --max-time 300 \
+        https://fnm.vercel.app/install |
+      bash -s -- --install-dir "$fnm_dir" --skip-shell; then
+      log_error "fnm install failed"
+      return 1
+    fi
+  fi
+
+  ensure_symlink /usr/local/bin/fnm "$fnm_dir/fnm"
+  local fnm_profile=$'export FNM_DIR=/opt/fnm\neval "$(/usr/local/bin/fnm env --use-on-cd --shell bash)"\n'
+  ensure_file /etc/profile.d/fnm.sh "$fnm_profile" 0644 root:root
+  if ((BOOTSTRAP_DRY_RUN)); then
+    return 0
+  fi
+
+  export FNM_DIR="$fnm_dir"
+  export PATH="/usr/local/bin:$PATH"
+  eval "$(fnm env --shell bash)"
+  local installed_pattern="${fnm_dir}/node-versions/v${node_major}*/installation/bin/node"
+  if ! compgen -G "$installed_pattern" >/dev/null; then
+    fnm install "$node_major" --use || {
+      log_error "Node.js ${node_major} install failed"
+      return 1
+    }
+  else
+    fnm use "$node_major" >/dev/null || {
+      log_error "Node.js ${node_major} activation failed"
+      return 1
+    }
+  fi
+  fnm default "$node_major" >/dev/null || {
+    log_error "could not set Node.js ${node_major} as default"
+    return 1
+  }
+  eval "$(fnm env --shell bash)"
+
+  local command_name
+  for command_name in node npm npx; do
+    ensure_symlink "/usr/local/bin/${command_name}" \
+      "${fnm_dir}/aliases/default/installation/bin/${command_name}"
+  done
+  [[ "$(node -v 2>/dev/null | cut -d. -f1 | tr -d v)" == "$node_major" ]] || {
+    log_error "Node.js ${node_major} is not active"
+    return 1
+  }
+}
+
+_install_microsoft_repo()
+{
+  local distro version repo_url tmp
+  distro="$(bootstrap_system_distro)"
+  version="$(bootstrap_system_version)"
+  case "$distro" in
+    debian) repo_url="https://packages.microsoft.com/config/debian/${version}/packages-microsoft-prod.deb" ;;
+    ubuntu) repo_url="https://packages.microsoft.com/config/ubuntu/${version}/packages-microsoft-prod.deb" ;;
+    *)
+      log_error "Microsoft packages are unsupported on ${distro} ${version}"
+      return 1
+      ;;
+  esac
+
+  if pkg_installed packages-microsoft-prod; then
+    return 0
+  fi
+  log_info "installing Microsoft package repository for ${distro} ${version}"
+  bootstrap_action_confirm "install Microsoft package repository" 1 || return 1
+  ((BOOTSTRAP_ACTION_SKIPPED)) && return 0
+  if ((BOOTSTRAP_DRY_RUN)); then
+    return 0
+  fi
+
+  tmp="$(mktemp --suffix=.deb)"
+  if ! net_download "$repo_url" "$tmp"; then
+    rm -f -- "$tmp"
+    return 1
+  fi
+  if ! dpkg --install "$tmp"; then
+    rm -f -- "$tmp"
+    log_error "Microsoft package repository installation failed"
+    return 1
+  fi
+  rm -f -- "$tmp"
+  pkg_update_index
+}
+
 mod_50_dev_install()
 {
-  # ---------- Node.js (NodeSource apt repo) ----------
-  local node_major="${NODE_VERSION:-22}"
-  if ! command -v node >/dev/null 2>&1 || [[ "$(node -v 2>/dev/null | cut -d. -f1 | tr -d v)" != "$node_major" ]]; then
-    log_info "installing Node.js ${node_major}.x via NodeSource"
-    ensure_gpg_key "https://deb.nodesource.com/gpgkey/nodesource-repo.gpg.key" \
-      /etc/apt/keyrings/nodesource.gpg
-    ensure_repo "https://deb.nodesource.com/node_${node_major}.x" nodesource-node \
-      /etc/apt/keyrings/nodesource.gpg
-    ensure_package nodejs
+  # ---------- Node.js (fnm) ----------
+  local node_major="${NODE_VERSION:-26}"
+  if ! command -v node >/dev/null 2>&1 ||
+    [[ "$(node -v 2>/dev/null | cut -d. -f1 | tr -d v)" != "$node_major" ]]; then
+    log_info "installing Node.js ${node_major}.x via fnm"
+    _install_node_with_fnm "$node_major" || return 1
   fi
 
   # ---------- Bun ----------
@@ -114,13 +210,10 @@ mod_50_dev_install()
   fi
 
   # ---------- .NET SDK ----------
-  local channel="${DOTNET_CHANNEL:-9.0}"
+  local channel="${DOTNET_CHANNEL:-10.0}"
   if ! command -v dotnet >/dev/null 2>&1; then
     log_info "installing .NET SDK ${channel}"
-    ensure_gpg_key "https://packages.microsoft.com/keys/microsoft.asc" \
-      /etc/apt/keyrings/microsoft.gpg
-    ensure_repo "https://packages.microsoft.com/debian/12/prod" \
-      "dotnet-${channel}" /etc/apt/keyrings/microsoft.gpg
+    _install_microsoft_repo || return 1
     ensure_package "dotnet-sdk-${channel}"
   fi
 

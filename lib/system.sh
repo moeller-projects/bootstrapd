@@ -83,8 +83,8 @@ bootstrap_system_supported()
       printf 'ERROR: ubuntu %s not supported (need 24.04)\n' "$v" >&2
       return 1
     } ;;
-    debian) [[ "$v" == "12" ]] || {
-      printf 'ERROR: debian %s not supported (need 12)\n' "$v" >&2
+    debian) [[ "$v" == "12" || "$v" == "13" ]] || {
+      printf 'ERROR: debian %s not supported (need 12 or 13)\n' "$v" >&2
       return 1
     } ;;
   esac
