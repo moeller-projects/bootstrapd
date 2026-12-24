@@ -136,7 +136,7 @@ module_checksum=...
 config_checksum=...
 ```
 
-`status` is `ok`, `partial` (you skipped an action), or `failed`; `20-users` uses `awaiting_admin_validation` and `admin_validated`. A module is skipped if the last run succeeded, both checksums still match, and `check()` finds no drift. Pass `--force` to run it anyway.
+`status` is `ok`, `partial` (you skipped an action), or `failed`; `20-users` uses `awaiting_admin_validation` and `admin_validated`. A module is skipped if the last run succeeded, both checksums still match, and `check()` finds no drift. `module_checksum` covers the module, `lib/`, and `files/`, so a new version of bootstrapd runs every module once. Pass `--force` to run it anyway.
 
 `./bootstrap.sh status` prints the table:
 

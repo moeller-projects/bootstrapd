@@ -182,9 +182,15 @@ runner_config_checksum()
   fi
 }
 
+# runner_module_checksum ID — fingerprint of the module and of the code and files
+# it shares with others. A module that runs again for nothing changes nothing,
+# but a fix in lib/ that no module picks up would never reach the server.
 runner_module_checksum()
 {
-  sha256sum -- "$BOOTSTRAP_MODULES/$1.sh" | awk '{print $1}'
+  {
+    (cd "$BOOTSTRAP_LIB" && find . "$BOOTSTRAP_FILES" -type f -print0 | LC_ALL=C sort -z | xargs -0 cat --)
+    cat -- "$BOOTSTRAP_MODULES/$1.sh"
+  } | sha256sum | awk '{print $1}'
 }
 
 # runner_pending_reason ID — prints why install() has to run; prints nothing if
@@ -208,7 +214,7 @@ runner_pending_reason()
       ;;
   esac
   if [[ "$(runner_state_get "$id" module_checksum)" != "$(runner_module_checksum "$id")" ]]; then
-    echo "the module changed"
+    echo "bootstrapd changed"
   elif [[ "$(runner_state_get "$id" config_checksum)" != "$(runner_config_checksum "$id")" ]]; then
     echo "its configuration changed"
   elif ! runner_exec "$id" check >&2; then

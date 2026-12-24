@@ -431,6 +431,19 @@ EOM
   [[ "$(installed)" == "10-a 10-a 10-a " ]]
 }
 
+@test "a change in lib/ or files/ re-runs the modules" {
+  make_module 10-a </dev/null
+  cp -r "$BOOTSTRAP_LIB" "$TEST_TMPDIR/lib"
+  BOOTSTRAP_LIB="$TEST_TMPDIR/lib"
+  runner_run_all
+  runner_run_all
+  [[ "$(installed)" == "10-a " ]]
+  echo "# fixed" >>"$BOOTSTRAP_LIB/ensure.sh"
+  [[ "$(runner_pending_reason 10-a)" == "bootstrapd changed" ]]
+  runner_run_all
+  [[ "$(installed)" == "10-a 10-a " ]]
+}
+
 @test "--upgrade upgrades modules that are up to date, inside a transaction" {
   make_module 10-a <<'EOM'
 mod_10_a_upgrade() { ensure_file "$BOOTSTRAP_ROOT/conf" "upgraded"; ((BOOTSTRAP_DRY_RUN)) || echo up >>"$BOOTSTRAP_ROOT/installed"; }

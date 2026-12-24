@@ -103,7 +103,7 @@ mod_10_base_check()
 
 mod_10_base_install()
 {
-  if ! microsoft_repo_pinned; then
+  if pkg_installed packages-microsoft-prod; then
     ensure_microsoft_pin
   fi
   pkg_update_index
