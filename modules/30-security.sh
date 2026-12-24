@@ -238,7 +238,7 @@ _configure_firewall_and_ssh()
     log_info "enabling UFW"
     bootstrap_action_confirm "enable the UFW firewall" 1
     if ((!BOOTSTRAP_ACTION_SKIPPED && !BOOTSTRAP_DRY_RUN)); then
-      register_rollback ufw "ufw disable"
+      register_rollback ufw "ufw disable >/dev/null"
       ufw --force enable >/dev/null
     fi
   elif ((ufw_changed)); then

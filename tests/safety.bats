@@ -299,6 +299,31 @@ EOM
   refute runner_rollback_all 99-nope
 }
 
+@test "rollback finishes after a dropped connection, and stops cleanly on Ctrl-C" {
+  local signal pid
+  for signal in HUP INT; do
+    : >"$TEST_TMPDIR/steps"
+    make_module 10-a <<<''
+    make_module 20-b 10-a <<<''
+    printf '%s\n' "10-a.x"$'\tt\tone\techo one >>"$TEST_TMPDIR/steps"' \
+      "20-b.x"$'\tt\ttwo\techo two >>"$TEST_TMPDIR/steps"' \
+      "20-b.x"$'\tt\tthree\techo three >>"$TEST_TMPDIR/steps"; sleep 1' >"$_ROLLBACK_REGISTRY"
+    (runner_rollback_all && echo complete >>"$TEST_TMPDIR/steps") &
+    pid=$!
+    while [[ ! -s "$TEST_TMPDIR/steps" ]]; do sleep 0.1; done
+    kill -s "$signal" "$pid"
+    wait "$pid" || true
+    if [[ "$signal" == HUP ]]; then
+      [[ "$(xargs <"$TEST_TMPDIR/steps")" == "three two one complete" ]]
+      [[ ! -e "$_ROLLBACK_REGISTRY" ]]
+    else
+      [[ "$(xargs <"$TEST_TMPDIR/steps")" == "three" ]]
+      runner_rollback_all
+      [[ "$(xargs <"$TEST_TMPDIR/steps")" == "three two one" ]]
+    fi
+  done
+}
+
 @test "rollback --dry-run changes nothing" {
   make_editing_module
   runner_run_all

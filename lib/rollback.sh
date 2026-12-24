@@ -15,6 +15,8 @@ _ROLLBACK_REGISTRY="${BOOTSTRAP_STATE:-/tmp}/rollback.tsv"
 : "${BOOTSTRAP_DRY_RUN:=0}"
 BOOTSTRAP_TRANSACTION="${BOOTSTRAP_TRANSACTION:-}"
 export BOOTSTRAP_ACTION_SKIPPED=0
+# Set to 1 by a signal handler: replay_rollback ends after the current step.
+_ROLLBACK_STOP=0
 
 # bootstrap_prompt_read VAR — reads one line from the operator. Uses
 # BOOTSTRAP_ACTION_INPUT (a file descriptor) if set, else stdin if it is a
@@ -120,7 +122,7 @@ register_rollback()
 # Replays matching records newest first and then forgets them. Without a
 # selector, every record is replayed, including those made outside a module.
 # Records of a failed step stay for the next attempt, and so do older ones of the
-# same target, because they only work after it.
+# same target, because they only work after it. Also if _ROLLBACK_STOP is set.
 replay_rollback()
 {
   local selector="${1:-}"
@@ -131,6 +133,10 @@ replay_rollback()
   local line a b c d target cmd bk failed=0 i
   local -A blocked=() done_lines=()
   for i in "${!lines[@]}"; do
+    if ((_ROLLBACK_STOP)); then
+      failed=1
+      break
+    fi
     line="${lines[i]}"
     IFS=$'\t' read -r a b c d <<<"$line"
     [[ -n "$a" ]] || continue

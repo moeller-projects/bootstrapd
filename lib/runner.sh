@@ -487,6 +487,11 @@ runner_rollback_all()
   runner_lock || return 1
   runner_plan || return 1
   log_step "rolling back ${target:-everything}"
+  # Rolling back SSH or Tailscale can cut the connection. That must not leave the
+  # server half undone, so the commands that run from here ignore it as well.
+  # Ctrl-C ends the current step, and the ones after it are kept for next time.
+  trap '' HUP
+  trap '_ROLLBACK_STOP=1' INT TERM
   for ((i = ${#RUNNER_ORDER[@]} - 1; i >= 0; i--)); do
     id="${RUNNER_ORDER[i]}"
     [[ -z "$target" || "$id" == "$target" ]] || continue
@@ -501,7 +506,13 @@ runner_rollback_all()
       rc=1
     }
     rm -f -- "${BOOTSTRAP_STATE:?}/${id:?}.state"
+    ((!_ROLLBACK_STOP)) || break
   done
+  trap - INT TERM HUP
+  if ((_ROLLBACK_STOP)); then
+    log_error "stopped at $id; the changes that are left are kept: run rollback again to undo them"
+    return 1
+  fi
   if ((!found)); then
     log_error "no such module: $target (available: ${RUNNER_ORDER[*]:-none})"
     return 1
