@@ -34,7 +34,7 @@ net_download()
   fi
   fs_mkdir_p "$(dirname -- "$dest")"
   curl --fail --location --silent --show-error --proto '=https' --tlsv1.2 \
-    --connect-timeout 15 --max-time 600 -o "$dest" -- "$url" || return $?
+    --retry 5 --connect-timeout 15 --max-time 600 -o "$dest" -- "$url" || return $?
   if [[ -n "$mode" ]]; then
     chmod "$mode" -- "$dest"
   fi

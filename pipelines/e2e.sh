@@ -34,7 +34,7 @@ run_vm()
   url="$(image_url "$distro")"
   image="$E2E_IMAGES/${url##*/}"
   if [[ ! -s "$image" ]]; then
-    curl -fsSL -o "$image.part" "$url"
+    curl -fsSL --retry 5 -o "$image.part" "$url"
     mv -- "$image.part" "$image"
   fi
 

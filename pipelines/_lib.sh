@@ -104,7 +104,7 @@ tool_path()
 # fetch URL SHA256 FILE — downloads a pinned file.
 fetch()
 {
-  curl -fsSL "$1" -o "$3" || die "download failed: $1"
+  curl -fsSL --retry 5 "$1" -o "$3" || die "download failed: $1"
   echo "$2  $3" | sha256sum --check --quiet - >&2 || die "wrong checksum: $1"
 }
 

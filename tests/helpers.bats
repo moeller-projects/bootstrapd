@@ -335,3 +335,38 @@ teardown()
   runner_record_state 10-base ok
   runner_preflight
 }
+
+@test "a download survives a temporary server error" {
+  openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=localhost -addext subjectAltName=DNS:localhost \
+    -keyout "$TEST_TMPDIR/key" -out "$TEST_TMPDIR/cert" 2>/dev/null
+  python3 - "$TEST_TMPDIR" 3>&- <<'PY' &
+import http.server, os, ssl, sys
+d = sys.argv[1]
+count = 0
+class Handler(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        global count
+        count += 1
+        self.send_response(502 if count == 1 else 200)
+        self.end_headers()
+        self.wfile.write(b"error" if count == 1 else b"file")
+    def log_message(self, *args): pass
+server = http.server.HTTPServer(("localhost", 0), Handler)
+context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+context.load_cert_chain(d + "/cert", d + "/key")
+server.socket = context.wrap_socket(server.socket, server_side=True)
+open(d + "/port.part", "w").write(str(server.server_port))
+os.rename(d + "/port.part", d + "/port")
+server.handle_request()
+server.handle_request()
+PY
+  local server=$! rc=0
+  for _ in {1..50}; do
+    [[ ! -e "$TEST_TMPDIR/port" ]] || break
+    sleep 0.1
+  done
+  CURL_CA_BUNDLE="$TEST_TMPDIR/cert" net_download "https://localhost:$(cat "$TEST_TMPDIR/port")/x" "$TEST_TMPDIR/file" || rc=$?
+  kill "$server" 2>/dev/null || true
+  ((rc == 0))
+  [[ "$(cat "$TEST_TMPDIR/file")" == "file" ]]
+}

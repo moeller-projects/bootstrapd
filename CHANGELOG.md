@@ -37,6 +37,7 @@ After updating, the first `apply` runs every module once, because older state fi
 - The check before root login is disabled understands wildcards in `AllowUsers`, and `DenyUsers`, `AllowGroups`, and `DenyGroups`.
 - A mistyped `TIMEZONE` or `LOCALE` is reported before the first change.
 - An `apply` after the first one needs 1 GiB of free disk space instead of 5.
+- A download is tried again after a temporary server error instead of stopping `apply`.
 - `doctor` no longer ends with an internal error message when a check fails.
 - `update` stops if `git pull` fails. It used to go on with the old version, as if it had been updated.
 - Debuggers such as `gdb` and `strace` work without root again (`kernel.yama.ptrace_scope` is 1 instead of 2). They still cannot attach to other running programs.
