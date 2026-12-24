@@ -301,7 +301,8 @@ EOM
 
 @test "rollback finishes after a dropped connection, and stops cleanly on Ctrl-C" {
   local signal pid
-  for signal in HUP INT; do
+  # TERM stands in for Ctrl-C (INT), which programs started with & ignore.
+  for signal in HUP TERM; do
     : >"$TEST_TMPDIR/steps"
     make_module 10-a <<<''
     make_module 20-b 10-a <<<''
