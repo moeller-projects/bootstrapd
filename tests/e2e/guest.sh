@@ -181,6 +181,43 @@ second_apply_is_noop()
   check "admin still reads .bashrc" as_admin 'cat ~/.bashrc >/dev/null'
 }
 
+# check_repair MODULE — what the caller weakened is noticed and put right.
+check_repair()
+{
+  check "validate notices it" grep -q "^NEED  $1" <(./bootstrap.sh validate)
+  check "apply repairs it" ./bootstrap.sh apply -y --only "$1"
+  check "nothing is left to repair" grep -q "^OK    $1" <(./bootstrap.sh validate)
+}
+
+weakened_settings_are_repaired()
+{
+  echo "- the firewall lets everything in"
+  ufw default allow incoming >/dev/null
+  check "doctor notices it" grep -q '^FAIL  firewall blocks everything else' <(./bootstrap.sh doctor)
+  check_repair 30-security
+  check "the firewall blocks again" grep -q '^:INPUT DROP\|^-P INPUT DROP' <(
+    iptables-save
+    iptables -S INPUT
+  )
+  echo "- the audit log is off"
+  systemctl disable -q auditd
+  systemctl kill auditd
+  sleep 2
+  check_repair 30-security
+  check "the audit log is on" systemctl is-active -q auditd
+  echo "- Fail2Ban allows more attempts"
+  sed -i 's/^maxretry.*/maxretry = 5000/' /etc/fail2ban/jail.d/bootstrapd.conf
+  check_repair 30-security
+  check "Fail2Ban uses the limit" test "$(fail2ban-client get sshd maxretry)" = 5
+  echo "- the kernel shows pointers"
+  sysctl -qw kernel.kptr_restrict=0
+  check_repair 30-security
+  echo "- automatic updates have no schedule"
+  rm /etc/apt/apt.conf.d/20auto-upgrades
+  check "doctor notices it" grep -q '^FAIL  automatic updates enabled' <(./bootstrap.sh doctor)
+  check_repair 10-base
+}
+
 new_versions_are_installed()
 {
   # As if this server had been set up with an older bootstrapd.
@@ -270,6 +307,7 @@ after_reboot()
   done
   check "doctor passes after a reboot" ./bootstrap.sh doctor
   check "T3 Code starts again after a reboot" curl -fsS --retry 30 --retry-delay 1 --retry-connrefused -o /dev/null "http://127.0.0.1:3773"
+  check "everything is still as configured after a reboot" test -z "$(./bootstrap.sh validate | grep NEED | grep -v 28-tailscale)"
   check "no failed units after a reboot" test -z "$(systemctl --failed --plain --no-legend | grep -v cloud-init)"
 }
 

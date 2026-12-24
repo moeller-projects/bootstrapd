@@ -23,6 +23,7 @@ After updating, the first `apply` runs every module once, because older state fi
 - After a change of `ADMIN_USER`, the former admin loses sudo as soon as the login of the new one is confirmed. `doctor` reports accounts that still have it.
 - Only log records that sshd itself wrote as root count as proof of an admin login. Any local user could fake one, and so could a stranger with a made-up user name.
 - `/srv/repos` is writable by admin only, and admin's Git no longer trusts repositories of other users. `deploy` could swap a repository for its own, whose hooks then ran as admin.
+- `validate`, `doctor`, and `apply` notice weakened settings and `apply` repairs them: a firewall that lets everything in, a stopped audit log, changed Fail2Ban limits, kernel settings changed at runtime, and missing settings for automatic updates. They used to be reported as up to date.
 - Root no longer follows symlinks that `agent` or `deploy` put into their own directories. `agent` could replace `/srv/agent/cache` with a link and get any directory of root's at the next `apply`.
 
 ### Added
@@ -34,6 +35,7 @@ After updating, the first `apply` runs every module once, because older state fi
 - The admin user can run `npm install -g` and `fnm install` without sudo.
 
 ### Fixed
+- Containers no longer fill the kernel log with "martian source" messages (`net.ipv4.conf.all.log_martians` is no longer set; UFW switched it off again at every start anyway).
 - The check before root login is disabled understands wildcards in `AllowUsers`, and `DenyUsers`, `AllowGroups`, and `DenyGroups`.
 - A mistyped `TIMEZONE` or `LOCALE` is reported before the first change.
 - An `apply` after the first one needs 1 GiB of free disk space instead of 5.

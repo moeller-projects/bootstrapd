@@ -4,6 +4,7 @@
 set -Eeuo pipefail
 
 AUTO_UPGRADES_FILE="${AUTO_UPGRADES_FILE:-/etc/apt/apt.conf.d/20auto-upgrades}"
+AUTO_UPGRADES_ORIGINS="${AUTO_UPGRADES_ORIGINS:-/etc/apt/apt.conf.d/52bootstrapd-unattended-upgrades}"
 
 mod_10_base_description()
 {
@@ -54,6 +55,26 @@ APT::Periodic::Download-Upgradeable-Packages "1";
 EOS
 }
 
+# Repositories that bootstrapd adds. apt appends this to the distro's list. The
+# Microsoft one is pinned to .NET, see ensure_microsoft_pin.
+_auto_upgrades_origins()
+{
+  cat <<'EOS'
+// Managed by bootstrapd.
+Unattended-Upgrade::Origins-Pattern {
+	"origin=Tailscale";
+	"origin=microsoft-*";
+};
+EOS
+}
+
+_auto_upgrades_on()
+{
+  [[ "$(cat "$AUTO_UPGRADES_FILE" 2>/dev/null)" == "$(_auto_upgrades_conf 1)" &&
+  "$(cat "$AUTO_UPGRADES_ORIGINS" 2>/dev/null)" == "$(_auto_upgrades_origins)" ]] &&
+    svc_enabled unattended-upgrades
+}
+
 # True if automatic updates are switched off, but the file that turned them on is
 # still there. One that somebody else wrote is none of our business.
 _auto_upgrades_left_on()
@@ -71,7 +92,12 @@ mod_10_base_check()
   [[ "$(hostnamectl --static)" == "$HOSTNAME" ]] || return 1
   cmp -s /etc/localtime "/usr/share/zoneinfo/$TIMEZONE" || return 1
   locale_generated "$LOCALE" || return 1
-  ! _auto_upgrades_left_on || return 1
+  if bootstrap_config_bool ENABLE_AUTO_UPDATES; then
+    _auto_upgrades_on || return 1
+  else
+    ! _auto_upgrades_left_on || return 1
+  fi
+  svc_enabled chrony || return 1
   microsoft_repo_pinned
 }
 
@@ -93,15 +119,7 @@ mod_10_base_install()
     # Which distro updates qualify stays with 50unattended-upgrades, which
     # covers security updates on Debian and Ubuntu.
     ensure_file "$AUTO_UPGRADES_FILE" "$(_auto_upgrades_conf 1)"$'\n'
-    # Repositories that bootstrapd adds. apt appends this to the distro's list.
-    # The Microsoft one is pinned to .NET, see ensure_microsoft_pin.
-    ensure_file /etc/apt/apt.conf.d/52bootstrapd-unattended-upgrades \
-      '// Managed by bootstrapd.
-Unattended-Upgrade::Origins-Pattern {
-	"origin=Tailscale";
-	"origin=microsoft-*";
-};
-'
+    ensure_file "$AUTO_UPGRADES_ORIGINS" "$(_auto_upgrades_origins)"$'\n'
     ensure_service_enabled unattended-upgrades
   elif _auto_upgrades_left_on; then
     ensure_file "$AUTO_UPGRADES_FILE" "$(_auto_upgrades_conf 0)"$'\n'

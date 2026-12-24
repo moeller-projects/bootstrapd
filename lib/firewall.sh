@@ -10,6 +10,16 @@ ufw_active()
   [[ "$status" == "Status: active"* ]]
 }
 
+# ufw_blocks_incoming — true if traffic that no rule allows is dropped, both for
+# this server and for what it forwards. Rules alone say nothing about the rest.
+ufw_blocks_incoming()
+{
+  local status
+  status="$(LC_ALL=C ufw status verbose 2>/dev/null)" || return 1
+  grep -qE '^Default: (deny|reject) \(incoming\)' <<<"$status" &&
+    ! grep -qE '^Default: .*allow \(routed\)' <<<"$status"
+}
+
 # ufw_has_rule RULE — RULE is written as for `ufw`, e.g. "allow 22/tcp".
 ufw_has_rule()
 {
@@ -32,6 +42,15 @@ ensure_ufw_rule()
   register_rollback "ufw" "ufw_delete_rule '$rule'"
   # shellcheck disable=SC2086
   ufw $rule >/dev/null
+}
+
+# ensure_ufw_reloaded — makes a running firewall use changed settings files.
+ensure_ufw_reloaded()
+{
+  log_info "reloading UFW"
+  bootstrap_action_confirm "reload the UFW firewall" 1 || return 1
+  ((BOOTSTRAP_ACTION_SKIPPED || BOOTSTRAP_DRY_RUN)) && return 0
+  ufw reload >/dev/null
 }
 
 # ufw_delete_rule RULE — `ufw delete` does not accept rules that start with "route".

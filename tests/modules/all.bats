@@ -151,6 +151,42 @@ teardown()
   refute _auto_upgrades_left_on
 }
 
+@test "10-base: missing or changed update settings count as drift" {
+  AUTO_UPGRADES_FILE="$TEST_TMPDIR/20" AUTO_UPGRADES_ORIGINS="$TEST_TMPDIR/52"
+  svc_enabled() { :; }
+  refute _auto_upgrades_on
+  _auto_upgrades_conf 1 >"$AUTO_UPGRADES_FILE"
+  _auto_upgrades_origins >"$AUTO_UPGRADES_ORIGINS"
+  _auto_upgrades_on
+  _auto_upgrades_conf 0 >"$AUTO_UPGRADES_FILE"
+  refute _auto_upgrades_on
+}
+
+@test "a firewall that lets everything in is not up to date" {
+  local defaults
+  ufw() { printf 'Status: active\nLogging: on (low)\nDefault: %s\n' "$defaults"; }
+  defaults="deny (incoming), allow (outgoing), disabled (routed)"
+  ufw_blocks_incoming
+  defaults="reject (incoming), deny (outgoing), deny (routed)"
+  ufw_blocks_incoming
+  defaults="allow (incoming), allow (outgoing), deny (routed)"
+  refute ufw_blocks_incoming
+  defaults="deny (incoming), allow (outgoing), allow (routed)"
+  refute ufw_blocks_incoming
+}
+
+@test "30-security notices kernel settings that were changed at runtime" {
+  local weak=""
+  sysctl() {
+    [[ "$2" != net.ipv6.* ]] || return 1
+    [[ "$2" != "$weak" ]] || { echo 0; return; }
+    _sysctl_conf | awk -v key="$2" '$1 == key {print $3}'
+  }
+  _sysctl_effective
+  weak=kernel.kptr_restrict
+  refute _sysctl_effective
+}
+
 @test "50-dev: upgrades only the Node.js that bootstrapd installed" {
   local calls=""
   FNM_BIN="$TEST_TMPDIR/fnm" NODE_LINK="$TEST_TMPDIR/node"

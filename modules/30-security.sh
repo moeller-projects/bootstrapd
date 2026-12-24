@@ -81,7 +81,6 @@ net.ipv4.conf.all.secure_redirects = 0
 net.ipv4.conf.default.secure_redirects = 0
 net.ipv4.conf.all.send_redirects = 0
 net.ipv4.conf.default.send_redirects = 0
-net.ipv4.conf.all.log_martians = 1
 net.ipv4.icmp_echo_ignore_broadcasts = 1
 net.ipv4.icmp_ignore_bogus_error_responses = 1
 net.ipv4.tcp_syncookies = 1
@@ -144,20 +143,37 @@ _fail2ban_ok()
   fail2ban-client status sshd >/dev/null 2>&1
 }
 
+# _sysctl_effective — true if the kernel uses every value of _sysctl_conf. A
+# kernel without IPv6 lacks some of the keys.
+_sysctl_effective()
+{
+  local key value current
+  while read -r key _ value; do
+    current="$(sysctl -n "$key" 2>/dev/null)" || continue
+    [[ "$current" == "$value" ]] || {
+      log_debug "sysctl not effective: $key is $current, expected $value"
+      return 1
+    }
+  done < <(_sysctl_conf | grep -v '^#')
+}
+
 mod_30_security_check()
 {
   sshd_hardened || return 1
   [[ "$(cat "$SSHD_DROPIN" 2>/dev/null)" == "$(_sshd_dropin)" ]] || return 1
-  ufw_active || return 1
+  ufw_active && ufw_blocks_incoming && svc_enabled ufw || return 1
   [[ -z "$(former_sudo_users)" ]] || return 1
   [[ "$(cat "$SYSCTL_FILE" 2>/dev/null)" == "$(_sysctl_conf)" ]] || return 1
+  _sysctl_effective || return 1
+  svc_active auditd && svc_enabled auditd || return 1
   if bootstrap_config_bool ENABLE_FAIL2BAN; then
-    _fail2ban_ok || return 1
+    _fail2ban_ok && svc_enabled fail2ban || return 1
+    [[ "$(cat "$FAIL2BAN_JAIL" 2>/dev/null)" == "$(_fail2ban_jail)" ]] || return 1
   else
     ! svc_claimed fail2ban || return 1
   fi
   if bootstrap_config_bool ENABLE_APPARMOR; then
-    aa-enabled --quiet || return 1
+    aa-enabled --quiet && svc_enabled apparmor || return 1
   fi
 }
 
@@ -186,8 +202,9 @@ mod_30_security_install()
 
 _configure_firewall_and_ssh()
 {
-  local old_port
+  local old_port ufw_changed
   ensure_package ufw
+  ENSURE_CHANGED=0
   # Lines that versions before 0.3 wrote to the wrong files.
   ensure_line_absent /etc/default/ufw 'IPT_DEFAULT_POLICY="DROP"'
   ensure_line_absent /etc/ufw/ufw.conf 'DEFAULT_INPUT_POLICY="DROP"'
@@ -200,6 +217,7 @@ _configure_firewall_and_ssh()
     ensure_environment_variable DEFAULT_OUTPUT_POLICY '"ACCEPT"' /etc/default/ufw
     ensure_environment_variable DEFAULT_FORWARD_POLICY '"DROP"' /etc/default/ufw
   fi
+  ufw_changed="$ENSURE_CHANGED"
   old_port="$(sshd_effective_config root | awk '$1 == "port" {print $2; exit}' || true)"
   # Only opens. 28-tailscale closes the public side, once that is safe.
   ensure_ssh_open "$old_port"
@@ -220,6 +238,8 @@ _configure_firewall_and_ssh()
       register_rollback ufw "ufw disable"
       ufw --force enable >/dev/null
     fi
+  elif ((ufw_changed)); then
+    ensure_ufw_reloaded
   fi
   if [[ -n "$old_port" && "$old_port" != "$SSH_PORT" ]]; then
     ensure_ufw_rule_absent "allow ${old_port}/tcp"
@@ -285,6 +305,14 @@ mod_30_security_validate()
     log_error "ufw is not active"
     rc=1
   }
+  ufw_blocks_incoming || {
+    log_error "the firewall lets in traffic that no rule allows; see: sudo ufw status verbose"
+    rc=1
+  }
+  svc_active auditd || {
+    log_error "auditd is not running"
+    rc=1
+  }
   if bootstrap_config_bool ENABLE_FAIL2BAN; then
     for ((i = 0; i < 20; i++)); do
       _fail2ban_ok && break
@@ -310,5 +338,8 @@ mod_30_security_rollback()
   fi
   if svc_active fail2ban; then
     svc_restart fail2ban
+  fi
+  if ufw_active; then
+    ufw reload >/dev/null
   fi
 }

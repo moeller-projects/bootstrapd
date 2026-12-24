@@ -75,6 +75,23 @@ _doctor_dns()
   net_dns_resolves deb.debian.org || net_dns_resolves archive.ubuntu.com
 }
 
+# What apt really uses, whichever file says so, and the timer that acts on it.
+_doctor_auto_updates()
+{
+  svc_enabled unattended-upgrades || {
+    echo "the service unattended-upgrades is disabled"
+    return 1
+  }
+  grep -q '"1"' <(apt-config dump APT::Periodic::Unattended-Upgrade) || {
+    echo "apt is not set to install updates; run apply"
+    return 1
+  }
+  svc_active apt-daily-upgrade.timer || {
+    echo "the timer is off; run: sudo systemctl enable --now apt-daily.timer apt-daily-upgrade.timer"
+    return 1
+  }
+}
+
 _doctor_linger()
 {
   [[ "$(loginctl show-user "$1" -p Linger --value)" == "yes" ]]
@@ -202,6 +219,8 @@ doctor_run()
   _doctor_check "sshd hardening effective" sshd_hardened
   _doctor_check "sshd listens on port $SSH_PORT" net_port_listening "$SSH_PORT"
   _doctor_check "firewall active" ufw_active
+  _doctor_check "firewall blocks everything else" ufw_blocks_incoming
+  _doctor_check "audit log running" svc_active auditd
   _doctor_note "SSH not open to the internet" _doctor_ssh_exposure
   if bootstrap_config_bool ENABLE_FAIL2BAN; then
     _doctor_check "fail2ban sshd jail running" fail2ban-client status sshd
@@ -211,7 +230,7 @@ doctor_run()
     _doctor_check "apparmor profiles loaded" _doctor_not svc_failed apparmor
   fi
   if bootstrap_config_bool ENABLE_AUTO_UPDATES; then
-    _doctor_check "automatic updates enabled" svc_enabled unattended-upgrades
+    _doctor_check "automatic updates enabled" _doctor_auto_updates
   fi
 
   if bootstrap_config_bool ENABLE_PODMAN; then

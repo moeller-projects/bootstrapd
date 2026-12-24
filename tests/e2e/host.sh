@@ -98,6 +98,7 @@ check "admin can log in with several keys in the agent" login_with_many_keys
 guest verify
 guest accounts_cannot_reach_root
 guest second_apply_is_noop
+guest weakened_settings_are_repaired
 guest new_versions_are_installed
 guest deploy_ssh_on
 check "deploy can log in" as deploy true
