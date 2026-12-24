@@ -158,6 +158,85 @@ EOM
   [[ "$(grep -v '^#' "$TEST_TMPDIR/home/.ssh/authorized_keys")" == $'ssh-ed25519 AAAA manual\nssh-ed25519 CCCC new' ]]
 }
 
+# --- paths that unprivileged users control ---
+
+# A directory that belongs to nobody, in a place nobody can reach, and a
+# directory of root's next to it.
+make_untrusted_home()
+{
+  ((EUID == 0)) || skip "needs root"
+  chmod 0755 "$TEST_TMPDIR"
+  mkdir -m 0750 "$TEST_TMPDIR/home"
+  chown nobody:nogroup "$TEST_TMPDIR/home"
+  mkdir -m 0700 "$TEST_TMPDIR/secret"
+  echo secret >"$TEST_TMPDIR/secret/file"
+}
+
+@test "root does not follow a symlink that an unprivileged user made" {
+  make_untrusted_home
+  local home="$TEST_TMPDIR/home" secret="$TEST_TMPDIR/secret"
+  user_run nobody ln -s "$secret" "$home/cache"
+  refute ensure_directory "$home/cache" 0750 nobody:nogroup
+  refute ensure_permission "$home/cache" 0750 nobody:nogroup
+  refute ensure_file "$home/cache/new" x 0600 nobody:nogroup
+  user_run nobody ln -s "$secret/file" "$home/link"
+  refute ensure_file "$home/link" x 0600 nobody:nogroup
+  replay_rollback || true
+  [[ "$(stat -c '%a %U' "$secret")" == "700 root" ]]
+  [[ "$(ls "$secret") $(cat "$secret/file")" == "file secret" ]]
+  # The same content, reached through a parent directory that is a symlink.
+  refute ensure_file "$home/cache/file" $'secret\n' 0644 nobody:nogroup
+  [[ "$(stat -c '%a %U' "$secret/file")" == "644 root" ]]
+}
+
+@test "a symlink planted after the change cannot redirect the rollback" {
+  make_untrusted_home
+  local home="$TEST_TMPDIR/home" secret="$TEST_TMPDIR/secret"
+  user_run nobody mkdir "$home/d"
+  user_run nobody sh -c 'echo planted >"$1/d/file"' sh "$home"
+  ensure_file "$home/d/file" managed 0600 nobody:nogroup
+  ensure_permission "$home/d" 0700 nobody:nogroup
+  user_run nobody sh -c 'rm -r "$1/d" && ln -s "$2" "$1/d"' sh "$home" "$secret"
+  refute replay_rollback
+  [[ "$(stat -c '%a %U' "$secret")" == "700 root" ]]
+  [[ "$(cat "$secret/file")" == "secret" ]]
+}
+
+@test "files and directories below an unprivileged home get their owner and mode" {
+  make_untrusted_home
+  local home="$TEST_TMPDIR/home"
+  ensure_directory "$home/.ssh" 0700 nobody:nogroup
+  ensure_file "$home/.ssh/keys" one 0600 nobody:nogroup
+  ensure_file "$home/.ssh/keys" two 0600 nobody:nogroup
+  [[ "$(fs_permission "$home/.ssh")" == "700 nobody:nogroup" ]]
+  [[ "$(fs_permission "$home/.ssh/keys")" == "600 nobody:nogroup" ]]
+  # root created something there by hand
+  mkdir -m 0755 "$home/by-root"
+  ensure_directory "$home/by-root" 0750 nobody:nogroup
+  [[ "$(fs_permission "$home/by-root")" == "750 nobody:nogroup" ]]
+  replay_rollback
+  [[ "$(ls -A "$home")" == "by-root" ]]
+}
+
+@test "keys of an unprivileged user are not read through a symlink" {
+  make_untrusted_home
+  local home="$TEST_TMPDIR/home"
+  user_home() { printf '%s\n' "$TEST_TMPDIR/home"; }
+  user_run nobody mkdir -m 0700 "$home/.ssh"
+  user_run nobody ln -s "$TEST_TMPDIR/secret/file" "$home/.ssh/authorized_keys"
+  refute ssh_install_authorized_keys nobody "ssh-ed25519 AAAA key"
+  [[ "$(cat "$TEST_TMPDIR/secret/file")" == "secret" ]]
+}
+
+@test "a symlink that root made is followed" {
+  mkdir -m 0700 "$TEST_TMPDIR/disk"
+  ln -s disk "$TEST_TMPDIR/data"
+  ensure_directory "$TEST_TMPDIR/data" 0755
+  [[ "$(stat -c '%a' "$TEST_TMPDIR/disk")" == "755" ]]
+  replay_rollback
+  [[ "$(stat -c '%a' "$TEST_TMPDIR/disk")" == "700" ]]
+}
+
 # --- rollback ---
 
 make_editing_module()

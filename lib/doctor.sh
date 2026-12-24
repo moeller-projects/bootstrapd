@@ -116,7 +116,7 @@ _doctor_keys()
 _doctor_owner()
 {
   local actual
-  actual="$(stat -c '0%a %U:%G' -- "$1")"
+  actual="0$(fs_permission "$1")"
   [[ "$actual" == "$2 $3" ]] || {
     echo "is $actual, expected $2 $3"
     return 1

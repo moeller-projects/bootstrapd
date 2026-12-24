@@ -120,6 +120,21 @@ verify()
   check "no failed units" test -z "$(systemctl --failed --plain --no-legend | grep -v cloud-init)"
 }
 
+# agent and deploy may be compromised: neither must be able to use root's or
+# admin's next command.
+accounts_cannot_reach_root()
+{
+  local victim=/etc/bootstrapd-victim
+  mkdir "$victim"
+  sudo -u agent sh -c 'rmdir /srv/agent/cache && ln -s "$1" /srv/agent/cache' sh "$victim"
+  check "apply refuses a symlink made by agent" not ./bootstrap.sh apply -y --only 25-filesystem
+  check "the target keeps its owner and mode" test "$(stat -c '%U:%G %a' "$victim")" = 'root:root 755'
+  sudo -u agent rm /srv/agent/cache
+  check "apply repairs the directory" ./bootstrap.sh apply -y --only 25-filesystem
+  check "agent owns its cache again" test "$(stat -c '%U:%G %a' /srv/agent/cache)" = 'agent:agent 750'
+  rmdir "$victim"
+}
+
 second_apply_is_noop()
 {
   local out before

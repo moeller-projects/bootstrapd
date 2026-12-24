@@ -12,8 +12,9 @@ The framework's defenses:
 4. **Failures stop.** Each module runs in its own process with `set -e` in effect. The first failing command ends the module, and its recorded changes are undone.
 5. **Transactional mutation.** Reversible actions register an exact inverse before mutation. Records are kept after success, so `rollback` works later.
 6. **Admin access is never rolled back.** The admin account, its keys, and its sudo rule survive failures and `rollback`.
-7. **Interactive control.** `--interactive` confirms each pending mutation. Non-reversible actions display a warning and require explicit confirmation.
-8. **Dry-run.** `--dry-run` prints the plan and changes nothing, for `apply` and `rollback`.
+7. **Untrusted directories.** In directories that `agent` or `deploy` control, root does not follow symlinks and writes with the rights of that user. Otherwise a symlink could give them files that belong to root.
+8. **Interactive control.** `--interactive` confirms each pending mutation. Non-reversible actions display a warning and require explicit confirmation.
+9. **Dry-run.** `--dry-run` prints the plan and changes nothing, for `apply` and `rollback`.
 
 ## Who can reach SSH
 

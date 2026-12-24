@@ -67,6 +67,136 @@ fs_replace_content()
   mv -f -- "$tmp" "$path"
 }
 
+# fs_untrusted_user PATH — prints the user who could swap a directory above PATH,
+# or PATH itself, for a symlink: the owner of the first directory on the way that
+# belongs neither to root nor to the admin (who has full sudo anyway). Prints
+# nothing if there is none. Root must not follow such a path. Do the work as that
+# user instead, so that a symlink leads nowhere the user could not go already.
+fs_untrusted_user()
+{
+  bootstrap_system_is_root || return 0
+  local rest="${1#/}" dir="" owner
+  while [[ "$rest" == */* ]]; do
+    dir+="/${rest%%/*}"
+    rest="${rest#*/}"
+    # The link itself, then the directory it leads to.
+    for owner in $(
+      stat -c %U -- "$dir" 2>/dev/null
+      stat -Lc %U -- "$dir" 2>/dev/null
+    ); do
+      if [[ "$owner" != root && "$owner" != "${ADMIN_USER:-root}" ]]; then
+        printf '%s\n' "$owner"
+        return 0
+      fi
+    done
+  done
+}
+
+# fs_permission PATH — prints "mode user:group". Follows a symlink only where
+# root is allowed to.
+fs_permission()
+{
+  if [[ -n "$(fs_untrusted_user "$1")" ]]; then
+    stat -c '%a %U:%G' -- "$1" 2>/dev/null
+  else
+    stat -Lc '%a %U:%G' -- "$1" 2>/dev/null
+  fi
+}
+
+# fs_refuse_symlink PATH — fails if an unprivileged user put a symlink there.
+fs_refuse_symlink()
+{
+  local user
+  [[ -L "$1" ]] || return 0
+  user="$(fs_untrusted_user "$1")"
+  [[ -n "$user" ]] || return 0
+  log_error "$1 is a symlink made by $user; not following it as root. Remove it and run apply again"
+  return 1
+}
+
+# _fs_chown_in USER USER:GROUP PATH — chown for something in a directory of the
+# unprivileged USER. Enters the directory first and makes sure that it is theirs,
+# so nobody can point PATH elsewhere in the meantime.
+_fs_chown_in()
+{
+  (
+    cd -P -- "$(dirname -- "$3")" || exit 1
+    if [[ "$(stat -c %U .)" != "$1" ]]; then
+      log_error "not changing the owner of $3: its directory does not belong to $1"
+      exit 1
+    fi
+    chown -h "$2" -- "./$(basename -- "$3")"
+  )
+}
+
+# fs_set_permission PATH MODE [USER:GROUP] — chown and chmod.
+fs_set_permission()
+{
+  local path="$1" mode="$2" owner="${3:-}" user
+  user="$(fs_untrusted_user "$path")"
+  if [[ -z "$user" ]]; then
+    # chown clears setuid and setgid, so it comes first.
+    [[ -z "$owner" ]] || bootstrap_chown_if_root "$owner" -- "$path" || return 1
+    chmod "$mode" -- "$path"
+    return
+  fi
+  fs_refuse_symlink "$path" || return 1
+  # chmod follows symlinks, so the new owner runs it, and nobody does if that
+  # would be root.
+  if [[ -n "$owner" ]]; then
+    if [[ "$(stat -c %U:%G -- "$path")" != "$owner" ]]; then
+      _fs_chown_in "$user" "$owner" "$path" || return 1
+    fi
+    user="${owner%%:*}"
+  fi
+  [[ "$user" == root ]] || user_run "$user" chmod "$mode" -- "$path"
+}
+
+# fs_write PATH MODE [USER:GROUP] — atomically writes stdin to PATH.
+fs_write()
+{
+  local path="$1" mode="$2" owner="${3:-}" dir tmp user
+  dir="$(dirname -- "$path")"
+  user="$(fs_untrusted_user "$path")"
+  if [[ -n "$user" ]]; then
+    user_run "$user" sh -euc '
+      umask 077
+      tmp="$(mktemp "$1/.bootstrapd.XXXXXX")"
+      cat >"$tmp"
+      chmod "$3" "$tmp"
+      mv -fT -- "$tmp" "$2"' sh "$dir" "$path" "$mode" || return 1
+    if [[ -n "$owner" && "$owner" != "$user:"* ]]; then
+      _fs_chown_in "$user" "$owner" "$path" || return 1
+    fi
+    return 0
+  fi
+  fs_mkdir_p "$dir" || return 1
+  tmp="$(mktemp "$dir/.bootstrapd.XXXXXX")" || return 1
+  if cat >"$tmp" && chmod "$mode" "$tmp" &&
+    {
+      [[ -z "$owner" ]] || bootstrap_chown_if_root "$owner" -- "$tmp"
+    } &&
+    mv -f -- "$tmp" "$path"; then
+    return 0
+  fi
+  rm -f -- "$tmp"
+  return 1
+}
+
+# fs_as_owner PATH COMMAND... — runs COMMAND as root, or as the unprivileged
+# user who controls PATH.
+fs_as_owner()
+{
+  local user
+  user="$(fs_untrusted_user "$1")"
+  shift
+  if [[ -n "$user" ]]; then
+    user_run "$user" "$@"
+  else
+    "$@"
+  fi
+}
+
 # fs_track PATH — registers the exact inverse of whatever is about to happen to
 # PATH: restore this very backup if it exists, remove it if it does not.
 fs_track()
@@ -76,7 +206,7 @@ fs_track()
     backup="$(fs_backup_file "$path")" || return 1
     printf -v cmd 'fs_restore_backup %q %q' "$backup" "$path"
   else
-    printf -v cmd 'rm -f -- %q' "$path"
+    printf -v cmd 'fs_as_owner %q rm -f -- %q' "$path" "$path"
   fi
   register_rollback "$path" "$cmd"
 }
@@ -161,8 +291,14 @@ fs_restore_backup()
     log_info "would restore $backup -> $target"
     return 0
   fi
-  fs_mkdir_p "$(dirname -- "$target")"
-  cp -aT --remove-destination -- "$backup" "$target"
+  if [[ -z "$(fs_untrusted_user "$target")" ]]; then
+    fs_mkdir_p "$(dirname -- "$target")"
+    cp -aT --remove-destination -- "$backup" "$target"
+  elif [[ -L "$backup" ]]; then
+    fs_as_owner "$target" ln -sfnT -- "$(readlink -- "$backup")" "$target"
+  else
+    fs_write "$target" "$(stat -c %a -- "$backup")" "$(stat -c %U:%G -- "$backup")" <"$backup"
+  fi
 }
 
 # sha256 of a file or stdin. Echoes hex.

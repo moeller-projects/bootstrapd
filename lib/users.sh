@@ -169,8 +169,10 @@ ssh_install_authorized_keys()
 
   local keys other="" content
   keys="$(printf '%s\n' "$@")"
+  fs_refuse_symlink "$key_file" || return 1
   if [[ -f "$key_file" ]]; then
-    other="$(awk '
+    # As the user: root would copy whatever a symlink points to into their file.
+    other="$(fs_as_owner "$key_file" awk '
       $0 == "# BEGIN bootstrapd" {skip = 1; next}
       $0 == "# END bootstrapd" {skip = 0; next}
       !skip' "$key_file" | grep -vxF -- "$keys" || true)"

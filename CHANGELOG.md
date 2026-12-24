@@ -18,6 +18,7 @@ After updating, the first `apply` runs every module once, because older state fi
 - `bootstrap.conf`, state, and backups are readable by root only. Release tarballs no longer include local files such as `bootstrap.conf`.
 - Microsoft's apt repository may only supply .NET. It used to replace distro packages as well, such as Podman's `containernetworking-plugins`.
 - `deploy` can no longer pass options to `systemctl`.
+- Root no longer follows symlinks that `agent` or `deploy` put into their own directories. `agent` could replace `/srv/agent/cache` with a link and get any directory of root's at the next `apply`.
 
 ### Added
 - `65-caddy` implements `ENABLE_CADDY`. `ENABLE_TMUX`, `ENABLE_MONITORING`, `ENABLE_PODMAN`, `PYTHON_VERSION`, and `DEPLOY_SUDO_RESTRICTED=false` now have an effect.

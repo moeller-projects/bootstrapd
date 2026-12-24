@@ -55,7 +55,7 @@ mod_25_filesystem_check()
 {
   local path mode owner
   while read -r path mode owner; do
-    [[ "$(stat -c '0%a %U:%G' -- "$path" 2>/dev/null)" == "$mode $owner" ]] || return 1
+    [[ "0$(fs_permission "$path")" == "$mode $owner" ]] || return 1
   done < <(_srv_layout)
 }
 

@@ -174,6 +174,7 @@ ensure_user_in_group()
 ensure_directory()
 {
   local dir="$1" mode="${2:-0755}" owner="${3:-root:root}" cmd
+  fs_refuse_symlink "$dir" || return 1
   if fs_dir_exists "$dir"; then
     ensure_permission "$dir" "$mode" "$owner"
     return
@@ -185,11 +186,10 @@ ensure_directory()
     return 0
   fi
   # Leave the directory alone on rollback if something is in it by then.
-  printf -v cmd 'rmdir --ignore-fail-on-non-empty -- %q' "$dir"
+  printf -v cmd 'fs_as_owner %q rmdir --ignore-fail-on-non-empty -- %q' "$dir" "$dir"
   register_rollback "$dir" "$cmd"
-  mkdir -p -- "$dir"
-  chmod "$mode" -- "$dir"
-  bootstrap_chown_if_root -- "$owner" "$dir"
+  fs_as_owner "$dir" mkdir -p -- "$dir" || return 1
+  fs_set_permission "$dir" "$mode" "$owner" || return 1
   ENSURE_CHANGED=1
 }
 
@@ -197,6 +197,7 @@ ensure_directory()
 ensure_file()
 {
   local path="$1" content="$2" mode="${3:-0644}" owner="${4:-root:root}"
+  fs_refuse_symlink "$path" || return 1
   if fs_file_exists "$path"; then
     if cmp -s -- "$path" <(printf '%s' "$content"); then
       ensure_permission "$path" "$mode" "$owner"
@@ -212,14 +213,7 @@ ensure_file()
     return 0
   fi
   fs_track "$path" || return 1
-  local dir tmp
-  dir="$(dirname -- "$path")"
-  fs_mkdir_p "$dir"
-  tmp="$(mktemp "$dir/.bootstrapd.XXXXXX")"
-  printf '%s' "$content" >"$tmp"
-  chmod "$mode" "$tmp"
-  bootstrap_chown_if_root -- "$owner" "$tmp"
-  mv -f -- "$tmp" "$path"
+  printf '%s' "$content" | fs_write "$path" "$mode" "$owner" || return 1
   ENSURE_CHANGED=1
 }
 
@@ -233,7 +227,7 @@ ensure_file_absent()
   ((BOOTSTRAP_ACTION_SKIPPED)) && return 0
   ((BOOTSTRAP_DRY_RUN)) && return 0
   fs_track "$path" || return 1
-  rm -f -- "$path"
+  fs_as_owner "$path" rm -f -- "$path" || return 1
   ENSURE_CHANGED=1
 }
 
@@ -405,18 +399,18 @@ ensure_symlink()
     return 1
   fi
   fs_track "$link" || return 1
-  rm -f -- "$link"
-  fs_mkdir_p "$(dirname -- "$link")"
-  ln -s -- "$target" "$link"
+  fs_as_owner "$link" rm -f -- "$link" || return 1
+  fs_as_owner "$link" mkdir -p -- "$(dirname -- "$link")" || return 1
+  fs_as_owner "$link" ln -sT -- "$target" "$link" || return 1
   ENSURE_CHANGED=1
 }
 
 ensure_permission()
 {
   local path="$1" mode="$2" owner="${3:-}"
-  local cur_mode cur_owner
-  cur_mode="$(stat -c '%a' -- "$path" 2>/dev/null || echo "")"
-  cur_owner="$(stat -c '%U:%G' -- "$path" 2>/dev/null || echo "")"
+  local cur_mode="" cur_owner=""
+  fs_refuse_symlink "$path" || return 1
+  read -r cur_mode cur_owner < <(fs_permission "$path") || true
   # Without root the owner cannot be changed, so it is not compared either.
   bootstrap_system_is_root || owner=""
   if [[ -z "$cur_mode" ]]; then
@@ -435,16 +429,9 @@ ensure_permission()
     return 0
   fi
   local cmd
-  printf -v cmd 'chmod %q -- %q' "$cur_mode" "$path"
-  if [[ -n "$owner" ]]; then
-    # chown clears setuid and setgid, so restore the owner first.
-    printf -v cmd 'chown %q -- %q && %s' "$cur_owner" "$path" "$cmd"
-  fi
+  printf -v cmd 'fs_set_permission %q %q %q' "$path" "$cur_mode" "${owner:+$cur_owner}"
   register_rollback "$path" "$cmd"
-  if [[ -n "$owner" ]]; then
-    chown "$owner" -- "$path"
-  fi
-  chmod "$mode" -- "$path"
+  fs_set_permission "$path" "$mode" "$owner" || return 1
   ENSURE_CHANGED=1
 }
 

@@ -74,6 +74,7 @@ check "admin can log in and use sudo" as admin 'sudo -n true'
 guest full_apply
 check "root login is refused" refused root
 guest verify
+guest accounts_cannot_reach_root
 guest second_apply_is_noop
 guest move_ssh_port
 check "old SSH port is closed" refused admin
