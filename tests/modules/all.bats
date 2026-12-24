@@ -76,6 +76,66 @@ teardown()
   done
 }
 
+@test "a switch turned off stops the service only if bootstrapd started it" {
+  local running="" calls=""
+  caddy() { :; }
+  svc_active() { [[ "$running" == *"$1"* ]]; }
+  svc_enabled() { svc_active "$1"; }
+  ensure_package() { running+=" $1"; }
+  ensure_service_enabled() { :; }
+  ensure_service_running() { :; }
+  systemctl() { calls+="$* "; running=""; }
+  ENABLE_CADDY=true
+  mod_65_caddy_install
+  ENABLE_CADDY=false
+  refute mod_65_caddy_check
+  mod_65_caddy_install
+  [[ "$calls" == "disable --now caddy " ]]
+  mod_65_caddy_check
+  mod_65_caddy_install
+  [[ "$calls" == "disable --now caddy " ]]
+  # Now it was there before.
+  running=caddy
+  ENABLE_CADDY=true
+  mod_65_caddy_install
+  mod_65_caddy_check
+  ENABLE_CADDY=false
+  mod_65_caddy_check
+  mod_65_caddy_install
+  [[ "$running" == caddy* ]]
+}
+
+@test "ENABLE_CADDY notices a stopped Caddy" {
+  ENABLE_CADDY=true
+  caddy() { :; }
+  svc_enabled() { :; }
+  svc_active() { return 1; }
+  refute mod_65_caddy_check
+}
+
+@test "10-base: automatic updates can be switched off again" {
+  AUTO_UPGRADES_FILE="$TEST_TMPDIR/20auto-upgrades"
+  ENABLE_AUTO_UPDATES=false
+  refute _auto_upgrades_left_on
+  _auto_upgrades_conf 1 >"$AUTO_UPGRADES_FILE"
+  _auto_upgrades_left_on
+  _auto_upgrades_conf 0 >"$AUTO_UPGRADES_FILE"
+  refute _auto_upgrades_left_on
+  _auto_upgrades_conf 1 >"$AUTO_UPGRADES_FILE"
+  ENABLE_AUTO_UPDATES=true
+  refute _auto_upgrades_left_on
+}
+
+@test "50-dev: turning ENABLE_T3CODE off stops the service" {
+  local ran=""
+  user_run() { shift; case "$*" in *is-active*) return 1 ;; *) ran+="$* " ;; esac; }
+  user_home() { echo /home/agent; }
+  svc_claim t3code
+  _install_t3code
+  [[ "$ran" == *"/home/agent/.local/bin/t3 service uninstall "* ]]
+  refute svc_claimed t3code
+}
+
 @test "25-filesystem parses its layout" {
   local calls=""
   user_exists() { return 1; }

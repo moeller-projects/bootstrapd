@@ -107,6 +107,8 @@ check "agent cannot open a tunnel, even with a key" no_tunnel agent
 check "sshd refused both because of DenyUsers" as admin \
   'test "$(sudo journalctl -b | grep -oE "User (agent|deploy) from .* listed in DenyUsers" | cut -d" " -f2 | sort -u | wc -l)" = 2'
 as admin 'sudo rm -r /srv/agent/.ssh'
+guest services_off
+guest services_on
 guest rename_admin
 check "the new admin can log in" as ops 'sudo -n true'
 guest_user=ops

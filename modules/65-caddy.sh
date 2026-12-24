@@ -24,14 +24,22 @@ mod_65_caddy_config_keys()
 
 mod_65_caddy_check()
 {
-  bootstrap_config_bool ENABLE_CADDY || return 0
+  if ! bootstrap_config_bool ENABLE_CADDY; then
+    ! svc_claimed caddy
+    return
+  fi
   command -v caddy >/dev/null || return 1
-  svc_enabled caddy
+  svc_enabled caddy && svc_active caddy
 }
 
 mod_65_caddy_install()
 {
-  bootstrap_config_bool ENABLE_CADDY || return 0
+  if ! bootstrap_config_bool ENABLE_CADDY; then
+    svc_release caddy systemctl disable --now caddy
+    return
+  fi
+  # Before the package, which starts the service itself.
+  svc_active caddy || svc_claim caddy
   ensure_package caddy
   ensure_service_enabled caddy
   ensure_service_running caddy

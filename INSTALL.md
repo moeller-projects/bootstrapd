@@ -94,11 +94,16 @@ sudo -u agent -H env -C /srv/agent git config --global user.email you@example.co
 
 Keep its projects in `/srv/agent/workspace`: agents can read `/srv/repos` but not write there. T3 Code listens on localhost only until you choose otherwise in `t3 up`.
 
-bootstrapd does not update T3 Code. To do that, or to remove it (projects and threads stay):
+bootstrapd does not update T3 Code. To do that:
 
 ```bash
 sudo -u agent -H env -C /srv/agent .local/bin/t3 update
-sudo -u agent -H env -C /srv/agent .local/bin/t3 uninstall   # and set ENABLE_T3CODE=false
+```
+
+`ENABLE_T3CODE=false` and `apply` stop it. To remove the program as well (projects and threads stay):
+
+```bash
+sudo -u agent -H env -C /srv/agent .local/bin/t3 uninstall
 ```
 
 If T3 Code already runs as root, see [TROUBLESHOOTING.md](TROUBLESHOOTING.md#symptom-t3-code-runs-as-root).

@@ -21,14 +21,20 @@ mod_29_pigeons_config_keys()
 
 mod_29_pigeons_check()
 {
-  bootstrap_config_bool ENABLE_PIGEONS || return 0
+  if ! bootstrap_config_bool ENABLE_PIGEONS; then
+    ! svc_claimed pigeons
+    return
+  fi
   command -v pigeons >/dev/null 2>&1 || return 1
   svc_active pigeons.service
 }
 
 mod_29_pigeons_install()
 {
-  bootstrap_config_bool ENABLE_PIGEONS || return 0
+  if ! bootstrap_config_bool ENABLE_PIGEONS; then
+    svc_release pigeons pigeons service uninstall
+    return
+  fi
 
   if ! command -v pigeons >/dev/null 2>&1; then
     log_info "installing Pigeons"
@@ -45,6 +51,7 @@ mod_29_pigeons_install()
   ((BOOTSTRAP_ACTION_SKIPPED)) && return 0
   if ! svc_active pigeons.service; then
     register_rollback pigeons "pigeons service uninstall"
+    svc_claim pigeons
   fi
   pigeons service install --ssh-port "$SSH_PORT"
 }

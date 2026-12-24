@@ -211,6 +211,27 @@ deploy_ssh_off()
   fail2ban-client reload >/dev/null
 }
 
+services_off()
+{
+  sed -i -E 's/^(ENABLE_(CADDY|T3CODE|FAIL2BAN|AUTO_UPDATES))=.*/\1=false/' bootstrap.conf
+  check "switching services off applies" ./bootstrap.sh apply -y
+  check "caddy is off" not systemctl is-active -q caddy
+  check "fail2ban is off" not systemctl is-active -q fail2ban
+  check "T3 Code is off" not pgrep -f '[.]t3/runtime'
+  check "T3 Code itself stays" test -x /srv/agent/.local/bin/t3
+  check "automatic updates are off" grep -q 'Unattended-Upgrade "0"' <(apt-config dump APT::Periodic)
+}
+
+services_on()
+{
+  sed -i -E 's/^(ENABLE_(CADDY|T3CODE|FAIL2BAN|AUTO_UPDATES))=.*/\1=true/' bootstrap.conf
+  check "switching them on again applies" ./bootstrap.sh apply -y
+  check "caddy is on again" curl -fsS -o /dev/null http://127.0.0.1
+  check "fail2ban is on again" fail2ban-client status sshd
+  check "T3 Code is on again" curl -fsS -o /dev/null http://127.0.0.1:3773
+  check "automatic updates are on again" grep -q 'Unattended-Upgrade "1"' <(apt-config dump APT::Periodic)
+}
+
 rename_admin()
 {
   sed -i 's/^ADMIN_USER=.*/ADMIN_USER=ops/' bootstrap.conf

@@ -50,6 +50,8 @@ mod_50_dev_check()
   _dotnet_sdk_installed || return 1
   if bootstrap_config_bool ENABLE_T3CODE; then
     _t3code_running
+  else
+    ! svc_claimed t3code
   fi
 }
 
@@ -228,16 +230,26 @@ _configure_t3code()
   ' sh "$port"
 }
 
+# The program and its projects stay.
+_remove_t3code_service()
+{
+  user_run "$AGENT_USER" test -x "$1" || return 0
+  user_run "$AGENT_USER" "$1" service uninstall </dev/null
+}
+
 # T3 Code installs, updates, and runs entirely as agent. Its coding agents get
 # the rights of that account, so it must never run as root or as the admin, who
 # has passwordless sudo.
 _install_t3code()
 {
-  bootstrap_config_bool ENABLE_T3CODE || return 0
-  _t3code_running && return 0
   local home uid i t3 undo
   home="$(user_home "$AGENT_USER")"
   t3="$home/.local/bin/t3"
+  if ! bootstrap_config_bool ENABLE_T3CODE; then
+    svc_release t3code _remove_t3code_service "$t3"
+    return
+  fi
+  _t3code_running && return 0
   log_info "installing T3 Code for $AGENT_USER"
   ensure_package dbus-user-session
   ensure_linger "$AGENT_USER"
@@ -252,6 +264,7 @@ _install_t3code()
   # Not started yet if the package came after the user's systemd.
   user_run "$AGENT_USER" systemctl --user start dbus.socket
 
+  svc_claim t3code
   # Undo only what this run does: T3 Code may have been there already.
   if ! user_run "$AGENT_USER" test -x "$t3"; then
     printf -v undo '! user_run %q test -x %q || user_run %q %q uninstall --yes </dev/null' \

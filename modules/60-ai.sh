@@ -37,6 +37,12 @@ ENABLE_CLAUDE claude @anthropic-ai/claude-code
 EOS
 }
 
+# The vendor's installer sets up a service. Other installations may have none.
+_ollama_stopped()
+{
+  systemctl cat ollama.service >/dev/null 2>&1 && ! svc_active ollama
+}
+
 mod_60_ai_check()
 {
   local key cmd package
@@ -47,6 +53,9 @@ mod_60_ai_check()
   done < <(_ai_npm_tools)
   if bootstrap_config_bool ENABLE_OLLAMA; then
     command -v ollama >/dev/null || return 1
+    ! _ollama_stopped || return 1
+  else
+    ! svc_claimed ollama || return 1
   fi
 }
 
@@ -63,10 +72,17 @@ mod_60_ai_install()
     fi
   done
 
-  if bootstrap_config_bool ENABLE_OLLAMA && ! command -v ollama >/dev/null 2>&1; then
+  if ! bootstrap_config_bool ENABLE_OLLAMA; then
+    svc_release ollama systemctl disable --now ollama
+  elif ! command -v ollama >/dev/null 2>&1; then
     log_info "installing Ollama"
     bootstrap_action_confirm "install Ollama from the vendor's installer (unpinned)" 0
+    svc_claim ollama
     net_run_installer https://ollama.com/install.sh
+  elif _ollama_stopped; then
+    svc_claim ollama
+    ensure_service_enabled ollama
+    ensure_service_running ollama
   fi
 
   # Versions before 0.3 wrote units that called the tools with options they do

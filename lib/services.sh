@@ -88,6 +88,35 @@ svc_restart()
   systemctl restart -- "$name"
 }
 
+# --- services behind a switch (ENABLE_...) ---
+# A marker says that bootstrapd started a service, so turning the switch off
+# stops only what was not there before.
+
+# svc_claim NAME — call before starting (or installing) an inactive service.
+svc_claim()
+{
+  ((BOOTSTRAP_DRY_RUN)) || : >"$BOOTSTRAP_STATE/$1.service"
+}
+
+svc_claimed()
+{
+  [[ -e "$BOOTSTRAP_STATE/$1.service" ]]
+}
+
+# svc_release NAME COMMAND... — runs COMMAND, which stops the service, if
+# bootstrapd started it. For a switch that is off.
+svc_release()
+{
+  local name="$1"
+  shift
+  svc_claimed "$name" || return 0
+  log_info "stopping $name, which is switched off now"
+  bootstrap_action_confirm "stop $name" 1
+  ((BOOTSTRAP_DRY_RUN || BOOTSTRAP_ACTION_SKIPPED)) && return 0
+  "$@" || return 1
+  rm -f -- "$BOOTSTRAP_STATE/$name.service"
+}
+
 # --- sshd ---
 
 SSHD_CONFIG="${SSHD_CONFIG:-/etc/ssh/sshd_config}"

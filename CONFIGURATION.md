@@ -90,6 +90,12 @@ A working example is at [`examples/bootstrap.conf.example`](examples/bootstrap.c
 
 The file is sourced by Bash as root, so values with spaces need quotes. `apply` makes it readable by root only, because it can contain `TAILSCALE_AUTH_KEY`.
 
+## Switching something off
+
+`apply` stops what a switch had started: Caddy, Pigeons, Ollama, T3 Code, fail2ban, and automatic updates. It leaves them alone if they were already running before bootstrapd. Installed packages, command line tools, and data stay; remove them yourself.
+
+These switches have no effect once they have been on: `ENABLE_TAILSCALE` (turning it off could cut your connection; use `sudo tailscale down`), `ENABLE_APPARMOR`, `ENABLE_MONITORING`, and the ones for command line tools, shells, and Podman.
+
 ## Reloading
 
 There is no hot-reload. Edit `bootstrap.conf` and run `sudo ./bootstrap.sh apply`. It re-runs the modules that use a changed key, plus any module whose result no longer matches the system. `sudo ./bootstrap.sh validate` lists them without changing anything.

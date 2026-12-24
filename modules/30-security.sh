@@ -149,6 +149,8 @@ mod_30_security_check()
   [[ "$(cat "$SYSCTL_FILE" 2>/dev/null)" == "$(_sysctl_conf)" ]] || return 1
   if bootstrap_config_bool ENABLE_FAIL2BAN; then
     _fail2ban_ok || return 1
+  else
+    ! svc_claimed fail2ban || return 1
   fi
   if bootstrap_config_bool ENABLE_APPARMOR; then
     aa-enabled --quiet || return 1
@@ -161,6 +163,8 @@ mod_30_security_install()
   _configure_firewall_and_ssh
   if bootstrap_config_bool ENABLE_FAIL2BAN; then
     _configure_fail2ban
+  else
+    svc_release fail2ban systemctl disable --now fail2ban
   fi
   if bootstrap_config_bool ENABLE_APPARMOR; then
     _configure_apparmor
@@ -222,6 +226,8 @@ _configure_firewall_and_ssh()
 _configure_fail2ban()
 {
   log_info "configuring Fail2Ban"
+  # Before the package, which starts the service itself.
+  svc_active fail2ban || svc_claim fail2ban
   # python3-systemd reads the journal; Fail2Ban only recommends it.
   ensure_packages fail2ban python3-systemd nftables
   ENSURE_CHANGED=0
