@@ -236,7 +236,7 @@ teardown()
 @test "50-dev: T3 Code is off by default and never runs as root or admin" {
   local ran=""
   net_run_installer_as() { ran+="installer:$1 "; }
-  user_run() { ran+="run:$1 "; [[ "$*" != *is-active* ]]; }
+  user_run() { ran+="run:$1 "; [[ "$*" != *is-active* && "$*" != *" test "* ]]; }
   user_home() { echo "$TEST_TMPDIR/home"; }
   ensure_package() { :; }
   ensure_linger() { ran+="linger:$1 "; }
@@ -249,6 +249,40 @@ teardown()
   _install_t3code
   [[ "$ran" == *"linger:agent "*"installer:agent "* ]]
   [[ "$ran" != *":root"* && "$ran" != *":admin"* ]]
+}
+
+@test "50-dev: rollback uninstalls T3 Code only if bootstrapd installed it" {
+  local present ran=""
+  net_run_installer_as() { :; }
+  user_run() {
+    shift
+    case "$*" in
+      *is-active*) return 1 ;;
+      "test -x "*) [[ "$present" == *app* ]] ;;
+      "test -e "*) [[ "$present" == *unit* ]] ;;
+      *"uninstall"* | *" stop "*) ran+="$* " ;;
+    esac
+  }
+  user_home() { echo /home/agent; }
+  ensure_package() { :; }
+  ensure_linger() { :; }
+  net_port_listening() { return 1; }
+  id() { echo 4242; }
+  sleep() { :; }
+  ENABLE_T3CODE=true
+  present="app unit"
+  _install_t3code
+  replay_rollback
+  [[ "$ran" == "systemctl --user stop t3code.service " ]]
+  ran="" present="app"
+  _install_t3code
+  replay_rollback
+  [[ "$ran" == "/home/agent/.local/bin/t3 service uninstall " ]]
+  ran="" present=""
+  _install_t3code
+  present="app unit"
+  replay_rollback
+  [[ "$ran" == "/home/agent/.local/bin/t3 uninstall --yes " ]]
 }
 
 @test "50-dev: T3 Code takes the next port when 3773 is in use" {

@@ -233,7 +233,7 @@ _install_t3code()
 {
   bootstrap_config_bool ENABLE_T3CODE || return 0
   _t3code_running && return 0
-  local home uid i t3
+  local home uid i t3 undo
   home="$(user_home "$AGENT_USER")"
   t3="$home/.local/bin/t3"
   log_info "installing T3 Code for $AGENT_USER"
@@ -250,9 +250,18 @@ _install_t3code()
   # Not started yet if the package came after the user's systemd.
   user_run "$AGENT_USER" systemctl --user start dbus.socket
 
-  register_rollback "$AGENT_USER" "test ! -x $t3 || sudo -n -H -u $AGENT_USER env -C / XDG_RUNTIME_DIR=/run/user/$uid $t3 uninstall --yes </dev/null"
-  if [[ ! -x "$t3" ]]; then
+  # Undo only what this run does: T3 Code may have been there already.
+  if ! user_run "$AGENT_USER" test -x "$t3"; then
+    printf -v undo '! user_run %q test -x %q || user_run %q %q uninstall --yes </dev/null' \
+      "$AGENT_USER" "$t3" "$AGENT_USER" "$t3"
+    register_rollback "$AGENT_USER" "$undo"
     net_run_installer_as "$AGENT_USER" https://t3.codes/install.sh
+  elif user_run "$AGENT_USER" test -e "$home/.config/systemd/user/t3code.service"; then
+    printf -v undo 'user_run %q systemctl --user stop t3code.service' "$AGENT_USER"
+    register_rollback "$AGENT_USER" "$undo"
+  else
+    printf -v undo 'user_run %q %q service uninstall </dev/null' "$AGENT_USER" "$t3"
+    register_rollback "$AGENT_USER" "$undo"
   fi
   _configure_t3code
   user_run "$AGENT_USER" "$t3" service install </dev/null
