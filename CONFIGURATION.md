@@ -11,7 +11,7 @@ A working example is at [`examples/bootstrap.conf.example`](examples/bootstrap.c
 | `HOSTNAME` | string | — | Desired hostname. Applied with `hostnamectl set-hostname`. |
 | `TIMEZONE` | IANA name | `UTC` | e.g. `Europe/Berlin`. Linked into `/etc/localtime`. |
 | `LOCALE` | locale name | `en_US.UTF-8` | Generated with `locale-gen`. |
-| `ADMIN_USER` | username | `admin` | First non-root user. Created in stage 1. |
+| `ADMIN_USER` | username | `admin` | First non-root user. Created in stage 1. If you change it, the former admin loses sudo once the new one has logged in; the account stays. |
 | `DEPLOY_USER` | username | `deploy` | Used by CI/CD. |
 | `AGENT_USER` | username | `agent` | Used by AI agents. |
 | `DEPLOY_SUDO_RESTRICTED` | bool | `true` | `true`: may only reload/restart services, `podman pull IMAGE`, and run `/usr/local/bin/deploy-*`. `false`: full sudo. |

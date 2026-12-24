@@ -88,6 +88,16 @@ _doctor_no_root_t3code()
   fi
 }
 
+_doctor_no_former_admins()
+{
+  local former
+  former="$(former_sudo_users)"
+  [[ -z "$former" ]] || {
+    echo "still have it: ${former//$'\n'/ }; run apply"
+    return 1
+  }
+}
+
 _doctor_shell_is()
 {
   local shell
@@ -177,6 +187,7 @@ doctor_run()
   _doctor_check "$AGENT_USER has nologin shell" _doctor_shell_is "$AGENT_USER" /usr/sbin/nologin
   _doctor_check "$AGENT_USER password locked" _doctor_password_locked "$AGENT_USER"
   _doctor_check "$AGENT_USER has no authorized_keys" _doctor_no_keys "$AGENT_USER"
+  _doctor_check "former admin users have no sudo" _doctor_no_former_admins
   _doctor_check "$AGENT_USER cannot sudo" _doctor_not user_can_sudo "$AGENT_USER"
 
   _doctor_section filesystem

@@ -173,6 +173,26 @@ teardown()
   [[ "$(runner_state_get 20-users status)" == "awaiting_admin_validation" ]]
 }
 
+@test "30-security: former admins lose sudo, everyone else's rules stay" {
+  SUDOERS_DIR="$TEST_TMPDIR/sudoers"
+  mkdir "$SUDOERS_DIR"
+  local groups="old sudo" name
+  id() { echo "$groups"; }
+  gpasswd() { groups="old"; }
+  usermod() { groups="old sudo"; }
+  for name in old admin; do
+    ADMIN_USER=$name _sudoers_admin >"$SUDOERS_DIR/$name"
+  done
+  _sudoers_deploy >"$SUDOERS_DIR/deploy"
+  echo 'ops ALL=(ALL) NOPASSWD: ALL' >"$SUDOERS_DIR/ops"
+  ADMIN_USER=admin
+  [[ "$(former_sudo_users)" == "old" ]]
+  _retire_former_sudo_users
+  [[ "$(echo $(ls "$SUDOERS_DIR"))" == "admin deploy ops" && "$groups" == "old" ]]
+  replay_rollback
+  [[ -f "$SUDOERS_DIR/old" && "$groups" == "old sudo" ]]
+}
+
 @test "30-security: hardening does not limit how many keys a client may offer" {
   refute grep -qi MaxAuthTries <(_sshd_dropin)
 }

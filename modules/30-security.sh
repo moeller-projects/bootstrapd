@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # modules/30-security.sh — Stage 2: SSH hardening, UFW, Fail2Ban, AppArmor, sysctl, auditd.
+# Also takes sudo away from former admin users, because it runs after the gate.
 # Gated by runner_safety_prerequisite(): the runner refuses to enter stage 2
 # unless the admin login is confirmed.
 #
@@ -21,7 +22,7 @@ mod_30_security_dependencies()
 }
 mod_30_security_config_keys()
 {
-  echo "SSH_PORT SSH_ACCESS ENABLE_FAIL2BAN ENABLE_APPARMOR ENABLE_AUTO_UPDATES ENABLE_TAILSCALE"
+  echo "ADMIN_USER DEPLOY_USER SSH_PORT SSH_ACCESS ENABLE_FAIL2BAN ENABLE_APPARMOR ENABLE_AUTO_UPDATES ENABLE_TAILSCALE"
 }
 
 SYSCTL_FILE=/etc/sysctl.d/99-bootstrapd.conf
@@ -109,6 +110,25 @@ bantime = 3600
 EOS
 }
 
+# The gate has just confirmed that the current admin user can log in and use
+# sudo, so nobody depends on the old account any more. The account itself, its
+# files, and its SSH keys stay.
+_retire_former_sudo_users()
+{
+  local user undo
+  for user in $(former_sudo_users); do
+    log_warn "$user is no longer ADMIN_USER or DEPLOY_USER: removing its sudo rights. The account stays; to delete it: userdel $user"
+    ensure_file_absent "$SUDOERS_DIR/$user"
+    if id -nG -- "$user" 2>/dev/null | tr ' ' '\n' | grep -qx sudo; then
+      bootstrap_action_confirm "remove $user from group sudo" 1
+      ((BOOTSTRAP_ACTION_SKIPPED || BOOTSTRAP_DRY_RUN)) && continue
+      printf -v undo 'usermod -aG sudo %q' "$user"
+      register_rollback "$user" "$undo"
+      gpasswd --delete "$user" sudo >/dev/null
+    fi
+  done
+}
+
 _fail2ban_ok()
 {
   fail2ban-client status sshd >/dev/null 2>&1
@@ -118,6 +138,7 @@ mod_30_security_check()
 {
   sshd_hardened || return 1
   ufw_active || return 1
+  [[ -z "$(former_sudo_users)" ]] || return 1
   [[ "$(cat "$SYSCTL_FILE" 2>/dev/null)" == "$(_sysctl_conf)" ]] || return 1
   if bootstrap_config_bool ENABLE_FAIL2BAN; then
     _fail2ban_ok || return 1
@@ -129,6 +150,7 @@ mod_30_security_check()
 
 mod_30_security_install()
 {
+  _retire_former_sudo_users
   _configure_firewall_and_ssh
   if bootstrap_config_bool ENABLE_FAIL2BAN; then
     _configure_fail2ban

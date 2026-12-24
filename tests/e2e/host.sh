@@ -90,6 +90,11 @@ guest verify
 guest accounts_cannot_reach_root
 guest second_apply_is_noop
 guest new_versions_are_installed
+guest rename_admin
+check "the new admin can log in" as ops 'sudo -n true'
+guest_user=ops
+guest admin_renamed
+unset guest_user
 guest move_ssh_port
 check "old SSH port is closed" refused admin
 port=$((port + 1))

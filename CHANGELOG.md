@@ -18,6 +18,7 @@ After updating, the first `apply` runs every module once, because older state fi
 - `bootstrap.conf`, state, and backups are readable by root only. Release tarballs no longer include local files such as `bootstrap.conf`.
 - Microsoft's apt repository may only supply .NET. It used to replace distro packages as well, such as Podman's `containernetworking-plugins`.
 - `deploy` can no longer pass options to `systemctl`.
+- After a change of `ADMIN_USER`, the former admin loses sudo as soon as the login of the new one is confirmed. `doctor` reports accounts that still have it.
 - Only log records that sshd itself wrote as root count as proof of an admin login. Any local user could fake one, and so could a stranger with a made-up user name.
 - `/srv/repos` is writable by admin only, and admin's Git no longer trusts repositories of other users. `deploy` could swap a repository for its own, whose hooks then ran as admin.
 - Root no longer follows symlinks that `agent` or `deploy` put into their own directories. `agent` could replace `/srv/agent/cache` with a link and get any directory of root's at the next `apply`.

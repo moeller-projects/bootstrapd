@@ -102,7 +102,7 @@ mod_20_users_check()
   user_exists "$DEPLOY_USER" || return 1
   [[ "$(user_shell "$DEPLOY_USER")" == "$(_deploy_shell)" ]] || return 1
   user_can_sudo "$ADMIN_USER" || return 1
-  [[ -f "/etc/sudoers.d/$DEPLOY_USER" ]] || return 1
+  [[ -f "$SUDOERS_DIR/$DEPLOY_USER" ]] || return 1
   keys="$(cat -- "$(user_home "$ADMIN_USER")/.ssh/authorized_keys")" || return 1
   while IFS= read -r key; do
     grep -xF -- "$key" <<<"$keys" >/dev/null || return 1
@@ -160,7 +160,7 @@ _keep_admin_access_on_rollback()
   ((BOOTSTRAP_DRY_RUN)) && return 0
   local home path
   home="$(user_home "$ADMIN_USER")"
-  for path in "$home/.ssh" "$home/.ssh/authorized_keys" "/etc/sudoers.d/$ADMIN_USER"; do
+  for path in "$home/.ssh" "$home/.ssh/authorized_keys" "$SUDOERS_DIR/$ADMIN_USER"; do
     rollback_forget_target "$path"
   done
 }

@@ -122,12 +122,14 @@ ensure_linger()
   loginctl enable-linger "$user"
 }
 
+SUDOERS_DIR="${SUDOERS_DIR:-/etc/sudoers.d}"
+
 # sudoers_install_snippet USER CONTENT — installs /etc/sudoers.d/USER. The
 # content is checked with visudo first, so sudo never sees a broken file.
 sudoers_install_snippet()
 {
   local user="$1" content="$2"
-  local path="/etc/sudoers.d/${user}" tmp
+  local path="$SUDOERS_DIR/${user}" tmp
   if command -v visudo >/dev/null; then
     tmp="$(mktemp)"
     printf '%s\n' "$content" >"$tmp"
@@ -139,6 +141,20 @@ sudoers_install_snippet()
     rm -f -- "$tmp"
   fi
   ensure_file "$path" "$content"$'\n' 0440 root:root
+}
+
+# former_sudo_users — lists users with a sudo rule that bootstrapd wrote for an
+# earlier ADMIN_USER or DEPLOY_USER.
+former_sudo_users()
+{
+  local file user
+  for file in "$SUDOERS_DIR"/*; do
+    user="${file##*/}"
+    [[ -f "$file" && "$user" != "$ADMIN_USER" && "$user" != "$DEPLOY_USER" ]] || continue
+    if grep -qE "^# bootstrap[dx]: (full|restricted) sudo for ${user}( |\$)" "$file"; then
+      printf '%s\n' "$user"
+    fi
+  done
 }
 
 # --- SSH keys ---

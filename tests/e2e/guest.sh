@@ -192,6 +192,23 @@ new_versions_are_installed()
   check "Bun is upgraded" not test "$(bun --version)" = 1.2.0
 }
 
+rename_admin()
+{
+  sed -i 's/^ADMIN_USER=.*/ADMIN_USER=ops/' bootstrap.conf
+  check "apply with a new admin user waits for their login" not ./bootstrap.sh apply
+  check "the old admin keeps sudo until then" as_admin 'sudo -n true'
+}
+
+admin_renamed()
+{
+  check "apply continues once the new admin has logged in" ./bootstrap.sh apply -y
+  check "the old admin has no sudo any more" not sudo -u admin sudo -n true
+  sed -i 's/^ADMIN_USER=.*/ADMIN_USER=admin/' bootstrap.conf
+  check "renaming back succeeds" ./bootstrap.sh apply -y
+  check "admin has sudo again" as_admin 'sudo -n true'
+  check "the interim admin has none" not sudo -u ops sudo -n true
+}
+
 move_ssh_port()
 {
   sed -i 's/^SSH_PORT=.*/SSH_PORT=2222/; s/^HOSTNAME=.*/HOSTNAME=moved/' bootstrap.conf
