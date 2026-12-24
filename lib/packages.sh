@@ -112,19 +112,6 @@ pkg_gpg_key_install()
   net_download "$url" "$dest" "0644"
 }
 
-# pkg_gpg_key_dearmor FILE DEST  — converts ASCII-armored key to binary.
-pkg_gpg_key_dearmor()
-{
-  local src="$1" dest="$2"
-  if ((BOOTSTRAP_DRY_RUN)); then
-    log_info "would dearmor $src -> $dest"
-    return 0
-  fi
-  fs_mkdir_p "$(dirname -- "$dest")"
-  gpg --dearmor <"$src" >"$dest"
-  chmod 0644 "$dest"
-}
-
 # npm_install_global PACKAGE... — installs npm packages for all users, with
 # their commands in /usr/local/bin. The default prefix would tie them to one
 # Node.js version and keep them off everyone else's PATH.

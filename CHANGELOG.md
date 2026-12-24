@@ -58,6 +58,7 @@ After updating, the first `apply` runs every module once, because older state fi
 - `bootstrap.sh`, `kickstart.sh`, and the pipelines are executable. `kickstart.sh` works with `curl | bash`.
 
 ### Removed
+- Helpers that nothing used, among them `ensure_cron`, `ensure_timer`, `ensure_mount`, `ensure_sysctl`, `ensure_template`, and `ensure_service_disabled`, and the sample units in `files/systemd`. Podman ships its own `podman-auto-update.timer`.
 - `ENABLE_DOCKER`, which never did anything.
 - The `pi-agent`, `codex-agent`, and `claude-agent` user services, which called the tools with options they do not have.
 - The invalid AppArmor file `/etc/apparmor.d/boot_profile`.

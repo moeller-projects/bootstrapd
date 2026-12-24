@@ -23,8 +23,6 @@ set -Eeuo pipefail
 . "$BOOTSTRAP_LIB/services.sh"
 # shellcheck source=lib/firewall.sh
 . "$BOOTSTRAP_LIB/firewall.sh"
-# shellcheck source=lib/templates.sh
-. "$BOOTSTRAP_LIB/templates.sh"
 # shellcheck source=lib/rollback.sh
 . "$BOOTSTRAP_LIB/rollback.sh"
 # shellcheck source=lib/config.sh

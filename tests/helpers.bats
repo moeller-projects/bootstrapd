@@ -123,14 +123,6 @@ teardown()
   [[ ! -e "$TEST_TMPDIR/conf" ]]
 }
 
-@test "tpl_render_file expands variables" {
-  cat >"$TEST_TMPDIR/in.tpl" <<'EOF'
-host=${HOSTNAME:-default}
-EOF
-  HOSTNAME=myhost tpl_render_file "$TEST_TMPDIR/in.tpl" "$TEST_TMPDIR/out"
-  grep -qF "host=myhost" "$TEST_TMPDIR/out"
-}
-
 @test "ensure_environment_variable sets a key" {
   ensure_environment_variable BOOTSTRAP_TEST_VAR hello /etc/environment 2>/dev/null ||
     ensure_environment_variable BOOTSTRAP_TEST_VAR hello "$TEST_TMPDIR/env"

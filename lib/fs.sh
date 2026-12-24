@@ -3,12 +3,6 @@
 # Deps: log.
 set -Eeuo pipefail
 
-_fs_path_owner()
-{
-  # owner_user, owner_group, owner_mode
-  stat -c '%U %G %a' -- "$1"
-}
-
 fs_dir_exists()
 {
   [[ -d "$1" ]]
@@ -21,11 +15,6 @@ fs_link_exists()
 {
   [[ -L "$1" ]]
 }
-fs_readable()
-{
-  [[ -r "$1" ]]
-}
-
 fs_mkdir_p()
 {
   local dir="$1"
@@ -244,26 +233,6 @@ fs_copy()
   cp -f -- "$src" "$dst"
 }
 
-fs_chmod()
-{
-  local mode="$1" path="$2"
-  if ((BOOTSTRAP_DRY_RUN)); then
-    log_info "would chmod $mode $path"
-    return 0
-  fi
-  chmod "$mode" -- "$path"
-}
-
-fs_chown()
-{
-  local owner="$1" path="$2"
-  if ((BOOTSTRAP_DRY_RUN)); then
-    log_info "would chown $owner $path"
-    return 0
-  fi
-  bootstrap_chown_if_root -- "$owner" "$path"
-}
-
 # bootstrap_chown_if_root OWNER PATH... — chown only when running as root.
 # Non-root callers (e.g. tests) silently skip; warns once.
 bootstrap_chown_if_root()
@@ -315,10 +284,4 @@ fs_restore_backup()
   else
     fs_write "$target" "$(stat -c %a -- "$backup")" "$(stat -c %U:%G -- "$backup")" <"$backup"
   fi
-}
-
-# sha256 of a file or stdin. Echoes hex.
-fs_sha256_file()
-{
-  sha256sum -- "$1" | awk '{print $1}'
 }

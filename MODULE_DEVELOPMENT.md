@@ -77,7 +77,6 @@ If a module installs software that nothing else keeps current, define `mod_NN_na
 | Create a group | `ensure_group docker` |
 | Create a directory | `ensure_directory /opt/foo 0755 user:group` |
 | Write a static file | `ensure_file /etc/foo.conf "..."` |
-| Render a template | `ensure_template templates/foo.tpl /etc/foo.conf` |
 | Patch a line in a file | `ensure_line /etc/smartd.conf "DEVICESCAN -a"` |
 | Remove a line or disable a setting | `ensure_line_absent FILE LINE`, `ensure_commented_out FILE KEY` |
 | Open or close a port | `ensure_ufw_rule "allow 443/tcp"`, `ensure_ufw_rule_absent` |
@@ -85,14 +84,10 @@ If a module installs software that nothing else keeps current, define `mod_NN_na
 | Create or refresh a symlink | `ensure_symlink /usr/local/bin/foo /opt/foo/bin/foo` |
 | Fix permissions | `ensure_permission /etc/foo 0644 root:root` |
 | Enable a service | `ensure_service_enabled ssh` |
-| Disable a service | `ensure_service_disabled telnet` |
 | Start a service | `ensure_service_running ssh` |
 | Restart after a config change | `ENSURE_CHANGED=0`, helpers, then `ensure_service_restarted foo` if it is 1 |
-| Apply a sysctl | `ensure_sysctl net.ipv4.ip_forward 1` |
 | Set hostname | `ensure_hostname myhost` |
 | Set timezone | `ensure_timezone Europe/Berlin` |
-| Install a cron job | `ensure_cron "0 5 * * * /usr/local/bin/foo"` |
-| Install a systemd timer | `ensure_timer` (see source) |
 | Set an env var globally | `ensure_environment_variable NAME VALUE` |
 
 If no helper fits, add a new one to `lib/ensure.sh` rather than reaching for raw `apt` or `systemctl`. The framework's quality comes from this discipline.

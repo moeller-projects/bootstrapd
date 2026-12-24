@@ -3,15 +3,6 @@
 # Deps: log, fs, rollback, ensure, services (at call time).
 set -Eeuo pipefail
 
-# Returns the smallest free UID >= 1000 excluding nobody and sshd reserved.
-user_next_uid()
-{
-  local uid
-  uid="$(awk -F: '($3>=1000) && ($3<60000) {print $3}' /etc/passwd | sort -n | tail -1)"
-  uid="${uid:-999}"
-  printf '%d\n' $((uid + 1))
-}
-
 user_exists()
 {
   id -u -- "$1" >/dev/null 2>&1

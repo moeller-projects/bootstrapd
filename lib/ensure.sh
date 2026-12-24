@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # lib/ensure.sh — every ensure_* idempotency helper.
-# Deps: log, fs, packages, users, services, templates, rollback.
+# Deps: log, fs, packages, users, services, rollback.
 set -Eeuo pipefail
 
 # Set to 1 whenever a helper changes something. Reset it to 0 before a group of
@@ -230,17 +230,6 @@ ensure_file_absent()
   ENSURE_CHANGED=1
 }
 
-# ensure_template SRC DEST [MODE] [OWNER] — expands ${VAR} and $VAR in SRC.
-ensure_template()
-{
-  local src="$1" dest="$2" mode="${3:-0644}" owner="${4:-root:root}"
-  if [[ ! -r "$src" ]]; then
-    log_error "template not readable: $src"
-    return 1
-  fi
-  ensure_file "$dest" "$(tpl_render "$(cat -- "$src")")"$'\n' "$mode" "$owner"
-}
-
 # ensure_renamed OLD NEW — moves a path managed under a former name to its new one.
 ensure_renamed()
 {
@@ -450,27 +439,6 @@ ensure_service_enabled()
   svc_enable "$name"
 }
 
-ensure_service_disabled()
-{
-  local name="$1" was_enabled=0 was_active=0
-  svc_enabled "$name" && was_enabled=1
-  svc_active "$name" && was_active=1
-  if ((!was_enabled && !was_active)); then
-    log_debug "service already disabled: $name"
-    return 0
-  fi
-  log_info "disabling service: $name"
-  bootstrap_action_confirm "disable service: $name" 1 || return 1
-  ((BOOTSTRAP_ACTION_SKIPPED)) && return 0
-  if ((was_active)); then
-    register_rollback "$name" "svc_start $name"
-  fi
-  if ((was_enabled)); then
-    register_rollback "$name" "svc_enable $name"
-  fi
-  svc_disable "$name"
-}
-
 ensure_service_running()
 {
   local name="$1"
@@ -507,29 +475,6 @@ ensure_service_restarted()
 }
 
 # ---------- system ----------
-
-ensure_sysctl()
-{
-  local key="$1" value="$2"
-  local cur
-  cur="$(sysctl -n "$key" 2>/dev/null || echo "")"
-  if [[ "$cur" == "$value" ]]; then
-    log_debug "sysctl already correct: $key = $value"
-    return 0
-  fi
-  log_info "setting sysctl $key = $value"
-  bootstrap_action_confirm "set sysctl: $key = $value" 1 || return 1
-  ((BOOTSTRAP_ACTION_SKIPPED)) && return 0
-  if ((BOOTSTRAP_DRY_RUN)); then
-    return 0
-  fi
-  local conf="/etc/sysctl.d/99-bootstrapd-extra.conf"
-  if [[ -n "$cur" ]]; then
-    register_rollback "$key" "sysctl -qw $key='$cur'"
-  fi
-  ensure_line "$conf" "$key = $value"
-  sysctl -w "$key=$value" >/dev/null
-}
 
 ensure_hostname()
 {
@@ -609,45 +554,6 @@ ensure_locale()
   fi
 }
 
-# ---------- scheduled jobs ----------
-
-ensure_cron()
-{
-  local spec="$1" user="${2:-root}"
-  local line="$spec # bootstrapd-managed"
-  if crontab -u "$user" -l 2>/dev/null | grep -xF -- "$line" >/dev/null; then
-    log_debug "cron already present for $user"
-    return 0
-  fi
-  log_info "installing cron for $user: $spec"
-  bootstrap_action_confirm "install cron for $user: $spec" 0 || return 1
-  ((BOOTSTRAP_ACTION_SKIPPED)) && return 0
-  if ((BOOTSTRAP_DRY_RUN)); then
-    return 0
-  fi
-  local tmp
-  tmp="$(mktemp)"
-  crontab -u "$user" -l 2>/dev/null >"$tmp" || true
-  printf '%s\n' "$line" >>"$tmp"
-  crontab -u "$user" -- "$tmp"
-  rm -f -- "$tmp"
-}
-
-ensure_timer()
-{
-  local unit="$1"
-  if svc_enabled "$unit" && svc_active "$unit"; then
-    return 0
-  fi
-  log_info "ensuring timer: $unit"
-  bootstrap_action_confirm "enable timer: $unit" 0 || return 1
-  ((BOOTSTRAP_ACTION_SKIPPED)) && return 0
-  if ((BOOTSTRAP_DRY_RUN)); then
-    return 0
-  fi
-  systemctl enable --now -- "$unit"
-}
-
 # ---------- environment ----------
 
 ensure_environment_variable()
@@ -665,31 +571,4 @@ ensure_environment_variable()
     }
     {print}
     END {if (!done) print ENVIRON["NAME"] "=" ENVIRON["VALUE"]}'
-}
-
-# ensure_mount SOURCE TARGET FSTYPE OPTIONS — appends to /etc/fstab if missing.
-# SOURCE, TARGET, FSTYPE, OPTIONS are fstab fields. dump/pass default to 0 2.
-ensure_mount()
-{
-  local src="$1" target="$2" fstype="$3" opts="${4:-defaults}" dump="${5:-0}" pass="${6:-2}"
-  local fstab="/etc/fstab"
-  local entry="${src} ${target} ${fstype} ${opts} ${dump} ${pass}"
-  if [[ -f "$fstab" ]] && grep -qF "$src $target" "$fstab"; then
-    log_debug "fstab entry already present: $src -> $target"
-    return 0
-  fi
-  log_info "adding fstab mount: $entry"
-  bootstrap_action_confirm "add mount: $entry" 1 || return 1
-  ((BOOTSTRAP_ACTION_SKIPPED)) && return 0
-  if ((BOOTSTRAP_DRY_RUN)); then
-    return 0
-  fi
-  fs_track "$fstab" || return 1
-  printf '%s\n' "$entry" >>"$fstab"
-  if [[ ! -d "$target" ]]; then
-    local cmd
-    printf -v cmd 'rmdir -- %q' "$target"
-    register_rollback "$target" "$cmd"
-  fi
-  fs_mkdir_p "$target"
 }

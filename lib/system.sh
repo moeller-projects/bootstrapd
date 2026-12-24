@@ -58,25 +58,6 @@ bootstrap_system_require_root()
   fi
 }
 
-bootstrap_system_require_cmd()
-{
-  local cmd="$1"
-  if ! command -v "$cmd" >/dev/null 2>&1; then
-    printf 'ERROR: required command not found: %s\n' "$cmd" >&2
-    return 1
-  fi
-}
-
-bootstrap_system_is_ubuntu()
-{
-  [[ "$(bootstrap_system_distro)" == "ubuntu" ]]
-}
-
-bootstrap_system_is_debian()
-{
-  [[ "$(bootstrap_system_distro)" == "debian" ]]
-}
-
 bootstrap_system_supported()
 {
   local d

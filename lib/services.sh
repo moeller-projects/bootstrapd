@@ -68,16 +68,6 @@ svc_stop()
   systemctl stop -- "$name" || true
 }
 
-svc_reload()
-{
-  local name="$1"
-  if ((BOOTSTRAP_DRY_RUN)); then
-    log_info "would systemctl reload-or-restart $name"
-    return 0
-  fi
-  systemctl reload-or-restart -- "$name"
-}
-
 svc_restart()
 {
   local name="$1"
