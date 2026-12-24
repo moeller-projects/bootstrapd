@@ -151,6 +151,10 @@ teardown()
   [[ "$(runner_state_get 20-users status)" == "awaiting_admin_validation" ]]
 }
 
+@test "30-security: hardening does not limit how many keys a client may offer" {
+  refute grep -qi MaxAuthTries <(_sshd_dropin)
+}
+
 @test "30-security: the sshd drop-in wins over a permissive main config" {
   command -v sshd >/dev/null || skip "sshd not installed"
   ((EUID == 0)) || skip "sshd -T needs root"

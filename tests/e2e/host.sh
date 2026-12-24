@@ -28,6 +28,18 @@ check()
   fi
 }
 
+# Like a login from an ssh-agent that offers four other keys first.
+login_with_many_keys()
+{
+  local i
+  local -a keys=()
+  for i in 1 2 3 4; do
+    [[ -f "$dir/other$i" ]] || ssh-keygen -q -t ed25519 -N '' -f "$dir/other$i"
+    keys+=(-i "$dir/other$i")
+  done
+  ssh "${keys[@]}" "${ssh_opts[@]}" -p "$port" admin@127.0.0.1 true </dev/null
+}
+
 refused()
 {
   ! as "$@" true 2>/dev/null
@@ -73,6 +85,7 @@ check "admin can log in and use sudo" as admin 'sudo -n true'
 
 guest full_apply
 check "root login is refused" refused root
+check "admin can log in with several keys in the agent" login_with_many_keys
 guest verify
 guest accounts_cannot_reach_root
 guest second_apply_is_noop

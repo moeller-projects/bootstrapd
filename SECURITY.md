@@ -57,14 +57,13 @@ PermitEmptyPasswords no
 X11Forwarding no
 AllowAgentForwarding yes
 AllowTcpForwarding yes
-MaxAuthTries 3
 LoginGraceTime 30
 ClientAliveInterval 300
 ClientAliveCountMax 2
 UsePAM yes
 ```
 
-These values win over the rest of the sshd configuration. Settings that are not in this list can be added in another file in `/etc/ssh/sshd_config.d/`.
+These values win over the rest of the sshd configuration. `MaxAuthTries` is left alone, because every key in your ssh-agent counts as a try: a low limit locks out people with several keys. Settings that are not in this list can be added in another file in `/etc/ssh/sshd_config.d/`.
 
 ## Secrets
 

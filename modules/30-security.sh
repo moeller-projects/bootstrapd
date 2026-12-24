@@ -27,6 +27,8 @@ mod_30_security_config_keys()
 SYSCTL_FILE=/etc/sysctl.d/99-bootstrapd.conf
 FAIL2BAN_JAIL=/etc/fail2ban/jail.d/bootstrapd.conf
 
+# No MaxAuthTries: every key that the operator's ssh-agent offers counts as a try.
+# A lower limit than before could refuse the login that was just confirmed.
 _sshd_dropin()
 {
   cat <<EOS
@@ -41,7 +43,6 @@ PermitEmptyPasswords no
 X11Forwarding no
 AllowAgentForwarding yes
 AllowTcpForwarding yes
-MaxAuthTries 3
 LoginGraceTime 30
 ClientAliveInterval 300
 ClientAliveCountMax 2

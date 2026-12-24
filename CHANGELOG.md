@@ -29,6 +29,7 @@ After updating, the first `apply` runs every module once, because older state fi
 - The admin user can run `npm install -g` and `fnm install` without sudo.
 
 ### Fixed
+- SSH hardening no longer sets `MaxAuthTries 3`, which locked out admins whose ssh-agent holds several keys.
 - `rollback` works after a successful apply, for a single module, and returns to the original file after several edits. `rollback --dry-run` changes nothing. Rolling back no longer deletes the deploy user's home or the admin's access.
 - Changed config keys are applied on the next run.
 - Fail2Ban reads the journal, so it starts on Debian 12 and later.
