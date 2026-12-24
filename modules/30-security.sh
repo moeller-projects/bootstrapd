@@ -125,14 +125,17 @@ _retire_former_sudo_users()
   local user undo
   for user in $(former_sudo_users); do
     log_warn "$user is no longer ADMIN_USER or DEPLOY_USER: removing its sudo rights. The account stays; to delete it: userdel $user"
-    ensure_file_absent "$SUDOERS_DIR/$user"
     if id -nG -- "$user" 2>/dev/null | tr ' ' '\n' | grep -qx sudo; then
       bootstrap_action_confirm "remove $user from group sudo" 1
-      ((BOOTSTRAP_ACTION_SKIPPED || BOOTSTRAP_DRY_RUN)) && continue
-      printf -v undo 'usermod -aG sudo %q' "$user"
-      register_rollback "$user" "$undo"
-      gpasswd --delete "$user" sudo >/dev/null
+      ((BOOTSTRAP_ACTION_SKIPPED)) && continue
+      if ((!BOOTSTRAP_DRY_RUN)); then
+        printf -v undo 'usermod -aG sudo %q' "$user"
+        register_rollback "$user" "$undo"
+        gpasswd --delete "$user" sudo >/dev/null
+      fi
     fi
+    # Last: this file is how the next apply finds a user who was skipped above.
+    ensure_file_absent "$SUDOERS_DIR/$user"
   done
 }
 

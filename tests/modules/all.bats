@@ -305,6 +305,12 @@ teardown()
   echo 'ops ALL=(ALL) NOPASSWD: ALL' >"$SUDOERS_DIR/ops"
   ADMIN_USER=admin
   [[ "$(former_sudo_users)" == "old" ]]
+  # Whoever skips the group must be asked again next time.
+  BOOTSTRAP_INTERACTIVE=1 BOOTSTRAP_NON_INTERACTIVE=0
+  exec {BOOTSTRAP_ACTION_INPUT}<<<"s"
+  _retire_former_sudo_users
+  [[ "$(former_sudo_users)" == "old" && "$groups" == "old sudo" ]]
+  BOOTSTRAP_INTERACTIVE=0
   _retire_former_sudo_users
   [[ "$(echo $(ls "$SUDOERS_DIR"))" == "admin deploy ops" && "$groups" == "old" ]]
   replay_rollback
