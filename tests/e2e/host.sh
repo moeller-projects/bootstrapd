@@ -117,6 +117,9 @@ guest admin_renamed
 unset guest_user
 guest deploy_ssh_on
 check "deploy can log in before the change" as deploy true
+as deploy 'sleep 900' >/dev/null 2>&1 &
+sleep 3
+check "deploy has an open session" as admin 'pgrep -u deploy sleep >/dev/null'
 guest rename_service_users
 check "the new deploy user can log in" as ci true
 check "the old one cannot" refused deploy

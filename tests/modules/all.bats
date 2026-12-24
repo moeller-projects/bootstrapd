@@ -163,16 +163,21 @@ teardown()
 }
 
 @test "a former deploy or agent user stays closed" {
-  local linger=" agent " ended=""
+  local linger=" agent " session=" deploy " ended=""
   user_exists() { [[ "$1" != gone ]]; }
   user_home() { echo "$TEST_TMPDIR/$1"; }
   id() { echo "$3"; }
   loginctl() {
     case "$1" in
-      show-user) [[ $# -gt 2 ]] || return 1; [[ "$linger" != *" $2 "* ]] || echo yes ;;
+      show-user)
+        [[ "$linger$session" == *" $2 "* ]] || return 1
+        case "${4:-}" in
+          Linger) [[ "$linger" != *" $2 "* ]] || echo yes ;;
+          State) [[ "$session" == *" $2 "* ]] && echo active || echo lingering ;;
+        esac ;;
       disable-linger) linger="${linger/ $2 / }" ;;
       enable-linger) linger+="$2 " ;;
-      terminate-user) ended+="$2 " ;;
+      terminate-user) ended+="$2 "; session="${session/ $2 / }" ;;
     esac
   }
   mkdir -p "$TEST_TMPDIR/deploy/.ssh"
@@ -185,6 +190,15 @@ teardown()
   [[ "$(former_service_accounts)" == $'deploy\nagent' ]]
   _sshd_dropin | grep -qx 'DenyUsers bot ci deploy agent'
   refute _doctor_no_open_accounts
+  # The keys go, but the operator skips ending the session: still open.
+  BOOTSTRAP_INTERACTIVE=1 BOOTSTRAP_NON_INTERACTIVE=0 BOOTSTRAP_ACTION_INPUT=9
+  exec 9<<<$'y\ns'
+  service_account_close deploy >/dev/null
+  exec 9<&-
+  BOOTSTRAP_INTERACTIVE=0 BOOTSTRAP_NON_INTERACTIVE=1
+  refute ssh_has_managed_keys deploy
+  service_account_open deploy
+  [[ -z "$ended" ]]
   service_account_close deploy
   service_account_close agent
   service_account_close agent

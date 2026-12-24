@@ -211,11 +211,14 @@ user_lingers()
   [[ "$(loginctl show-user "$1" -p Linger --value 2>/dev/null)" == "yes" ]]
 }
 
-# service_account_open NAME — true if it still has keys from bootstrapd, or
-# services that run without a login.
+# service_account_open NAME — true if it still has keys from bootstrapd, or a
+# session or user services that have not ended: sshd refuses only new logins.
 service_account_open()
 {
-  ssh_has_managed_keys "$1" || user_lingers "$1"
+  local state
+  ssh_has_managed_keys "$1" && return 0
+  state="$(loginctl show-user "$1" -p State --value 2>/dev/null)" || return 1
+  [[ -n "$state" && "$state" != closing ]]
 }
 
 # user_give_files FROM TO DIR — everything below DIR that belongs to FROM becomes

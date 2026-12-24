@@ -310,6 +310,7 @@ rename_service_users()
   sed -i 's/^DEPLOY_USER=.*/DEPLOY_USER=ci/; s/^AGENT_USER=.*/AGENT_USER=bot/; s/^DEPLOY_SSH_ENABLED=.*/DEPLOY_SSH_ENABLED=true/' bootstrap.conf
   check "apply with new names for deploy and agent" ./bootstrap.sh apply -y
   check "nothing runs as the old agent user" not pgrep -u agent
+  check "the old deploy user's open session has ended" not pgrep -u deploy
   check "T3 Code runs only as the new one" test "$(ps -eo user=,args= | awk '/[.]t3\/runtime/ && !/awk/ {print $1}' | sort -u)" = bot
   check "T3 Code answers on its old port" curl -fsS -o /dev/null http://127.0.0.1:3773
   check "nothing in agent's home belongs to the old user" test -z "$(find /srv/agent /srv/models -user agent)"
