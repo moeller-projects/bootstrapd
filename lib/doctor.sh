@@ -65,6 +65,15 @@ _doctor_swap()
   (($(awk '/SwapTotal/ {print $2}' /proc/meminfo) > 0))
 }
 
+_doctor_no_restart_pending()
+{
+  local packages
+  if packages="$(bootstrap_system_restart_pending)"; then
+    echo "the server needs one to finish an update${packages:+ of: $packages}; run: sudo reboot"
+    return 1
+  fi
+}
+
 _doctor_time_synced()
 {
   [[ "$(timedatectl show -p NTPSynchronized --value)" == "yes" ]]
@@ -194,6 +203,7 @@ doctor_run()
   _doctor_check "disk free >=5G" _doctor_disk
   _doctor_check "memory >=1G" _doctor_memory
   _doctor_note "swap present" _doctor_swap
+  _doctor_note "no restart pending" _doctor_no_restart_pending
 
   _doctor_section network
   _doctor_check "internet" net_tcp_probe 1.1.1.1 443

@@ -58,6 +58,25 @@ bootstrap_system_require_root()
   fi
 }
 
+RESTART_FLAG="${RESTART_FLAG:-/run/reboot-required}"
+
+# bootstrap_system_restart_pending — true if an installed update, such as a new
+# kernel, only takes effect after a restart. apt's hooks write the file, and it is
+# gone after the restart. Prints the packages that asked for it.
+bootstrap_system_restart_pending()
+{
+  [[ -e "$RESTART_FLAG" ]] || return 1
+  sort -u -- "$RESTART_FLAG.pkgs" 2>/dev/null | paste -sd ' ' || true
+}
+
+bootstrap_system_warn_restart()
+{
+  local packages
+  if packages="$(bootstrap_system_restart_pending)"; then
+    log_warn "restart the server to finish an update${packages:+ of: $packages}. When it suits you: sudo reboot"
+  fi
+}
+
 bootstrap_system_supported()
 {
   local d

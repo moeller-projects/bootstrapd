@@ -137,6 +137,14 @@ T3 Code was installed from a root shell, so every coding agent it starts can cha
 sudo env -u SUDO_USER XDG_RUNTIME_DIR=/run/user/0 /root/.local/bin/t3 service uninstall
 ```
 
+## Does the server need a restart?
+
+```bash
+sudo ./bootstrap.sh doctor
+```
+
+`WARN  no restart pending` means that it does, for example because a new kernel is installed but not running yet. `status` and `apply` say so too. Without bootstrapd: the file `/var/run/reboot-required` exists, and `/var/run/reboot-required.pkgs` lists the packages. bootstrapd never restarts the server by itself.
+
 ## Getting logs
 
 - Live log: `tail -F state/bootstrap.log`

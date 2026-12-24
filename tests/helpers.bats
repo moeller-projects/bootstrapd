@@ -336,6 +336,17 @@ teardown()
   runner_preflight
 }
 
+@test "a pending restart is reported until it has happened" {
+  RESTART_FLAG="$TEST_TMPDIR/reboot-required"
+  _doctor_no_restart_pending
+  [[ -z "$(bootstrap_system_warn_restart 2>&1)" ]]
+  : >"$RESTART_FLAG"
+  refute _doctor_no_restart_pending
+  [[ "$(bootstrap_system_warn_restart 2>&1)" == *"finish an update. "*"sudo reboot"* ]]
+  printf 'linux-image-1\nlibc6\nlinux-image-1\n' >"$RESTART_FLAG.pkgs"
+  [[ "$(_doctor_no_restart_pending)" == *"update of: libc6 linux-image-1;"* ]]
+}
+
 @test "a download survives a temporary server error" {
   openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=localhost -addext subjectAltName=DNS:localhost \
     -keyout "$TEST_TMPDIR/key" -out "$TEST_TMPDIR/cert" 2>/dev/null

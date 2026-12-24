@@ -326,6 +326,10 @@ after_reboot()
   done
   check "doctor passes after a reboot" ./bootstrap.sh doctor
   check "T3 Code starts again after a reboot" curl -fsS --retry 30 --retry-delay 1 --retry-connrefused -o /dev/null "http://127.0.0.1:3773"
+  check "no restart is pending after a reboot" grep -q '^OK    no restart pending' <(./bootstrap.sh doctor)
+  touch /run/reboot-required
+  check "doctor reports a pending restart" grep -q '^WARN  no restart pending' <(./bootstrap.sh doctor)
+  rm /run/reboot-required
   check "everything is still as configured after a reboot" test -z "$(./bootstrap.sh validate | grep NEED | grep -v 28-tailscale)"
   check "no failed units after a reboot" test -z "$(systemctl --failed --plain --no-legend | grep -v cloud-init)"
 }

@@ -204,6 +204,7 @@ main_status()
       printf '%-22s %-22s %-25s\n' "$id" "never_run" "-"
     fi
   done <<<"$ids"
+  bootstrap_system_warn_restart
 }
 
 main_doctor()

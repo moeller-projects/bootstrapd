@@ -473,6 +473,7 @@ runner_run_all()
 
   if ((rc == 0)); then
     log_done "bootstrap complete"
+    bootstrap_system_warn_restart
   fi
   return "$rc"
 }
