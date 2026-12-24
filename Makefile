@@ -9,7 +9,7 @@ help:
 	@echo '  make e2e       - full installs in VMs (needs KVM), via pipelines/e2e.sh'
 	@echo '  make doctor    - run pipelines/doctor.sh'
 	@echo '  make release   - build a versioned tarball via pipelines/release.sh'
-	@echo '  make ci        - run the full pipeline (everything)'
+	@echo '  make ci        - run lint, test, doctor, and the docs checks (not e2e)'
 	@echo '  make clean     - remove state logs and tmp files'
 
 lint:

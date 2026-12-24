@@ -5,6 +5,7 @@ bootstrapd is shipped as a directory of portable Bash files. There is no install
 ## Requirements
 
 - Bash ≥ 5.0 (Ubuntu 24.04 and Debian 12/13 ship 5.2)
+- x86_64, or arm64 (not covered by the tests)
 - `apt` (provided by the target OS)
 - `systemctl` (provided by the target OS, which uses systemd)
 - `sshd`, `sshd -t` (provided by the target OS)
@@ -80,7 +81,7 @@ Prints a report and exits with 1 if a check fails. `--json` also writes `state/d
 
 ## T3 Code
 
-`ENABLE_T3CODE=true`, together with `ENABLE_CLAUDE`, `ENABLE_CODEX`, or `ENABLE_PI`, installs [T3 Code](https://t3.codes), which lets you use the coding agents on this server from a browser or phone. It runs as `agent`, so the coding agents it starts have no root rights, no sudo, and no access to the admin's files.
+`ENABLE_T3CODE=true`, together with `ENABLE_CLAUDE`, `ENABLE_CODEX`, or `ENABLE_PI`, installs [T3 Code](https://t3.codes), which lets you use the coding agents on this server from a browser or phone. It runs as `agent`, so the coding agents it starts have no root rights and no sudo, and cannot change the admin's files. They can read what every user can read, including the repositories in `/srv/repos`.
 
 After `apply`, connect your devices and sign in to the coding agents, all as `agent`:
 

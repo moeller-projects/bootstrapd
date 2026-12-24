@@ -1,8 +1,10 @@
 # bootstrapd
 
-Idempotent, declarative, production-grade configuration management framework for Linux AI development servers, written in portable Bash.
+Idempotent configuration management for Linux AI development servers, written in Bash.
 
-bootstrapd manages the **full lifecycle** of an Ubuntu 24.04 LTS or Debian 12/13 server: initial provisioning, ongoing reconciliation, validation, backup, and rollback. Every change goes through a single, tested set of helpers; every action is recorded; every failure is recoverable.
+bootstrapd manages the **full lifecycle** of an Ubuntu 24.04 LTS or Debian 12/13 server: initial provisioning, ongoing reconciliation, validation, backup, and rollback. Changes to files, services, users, and firewall rules are recorded and can be undone. Installed packages stay, and so does whatever they changed themselves. See [INSTALL.md](INSTALL.md) for what `rollback` covers.
+
+Every change is tested with full installations in x86_64 virtual machines of all three distributions. arm64 is supported by the installers, but not tested.
 
 ```
 $ bootstrap status
