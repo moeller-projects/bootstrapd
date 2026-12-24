@@ -2,59 +2,17 @@
 # tests/runner.bats — exercises module discovery, dependency resolution,
 # and the staged-execution flow without modifying the host.
 
+load test_helper
+
 setup()
 {
-  TEST_TMPDIR="$(mktemp -d)"
-  export BOOTSTRAP_ROOT="$TEST_TMPDIR"
-  export BOOTSTRAP_STATE="$TEST_TMPDIR/state"
-  export BOOTSTRAP_MODULES="$TEST_TMPDIR/modules"
-  export BOOTSTRAP_LIB="$BATS_TEST_DIRNAME/../lib"
-  export BOOTSTRAP_CONFIG="$TEST_TMPDIR/bootstrap.conf"
-  mkdir -p "$BOOTSTRAP_STATE" "$BOOTSTRAP_MODULES"
-
-  # Source libraries.
-  . "$BOOTSTRAP_LIB/system.sh"
-  . "$BOOTSTRAP_LIB/log.sh"
-  . "$BOOTSTRAP_LIB/fs.sh"
-  . "$BOOTSTRAP_LIB/network.sh"
-  . "$BOOTSTRAP_LIB/packages.sh"
-  . "$BOOTSTRAP_LIB/users.sh"
-  . "$BOOTSTRAP_LIB/services.sh"
-  . "$BOOTSTRAP_LIB/templates.sh"
-  . "$BOOTSTRAP_LIB/rollback.sh"
-  . "$BOOTSTRAP_LIB/config.sh"
-  . "$BOOTSTRAP_LIB/ensure.sh"
-  . "$BOOTSTRAP_LIB/runner.sh"
-
-  BOOTSTRAP_DRY_RUN=0
-  BOOTSTRAP_VERBOSE=0
-  BOOTSTRAP_DEBUG=0
-  BOOTSTRAP_SAFE=1
-  BOOTSTRAP_FORCE=0
-  BOOTSTRAP_NON_INTERACTIVE=1
-  BOOTSTRAP_STAGE=""
-  BOOTSTRAP_ONLY=""
-
+  setup_sandbox
   ADMIN_USER=admin
-  SSH_PUBLIC_KEYS=""
-  HOSTNAME=test-host
-  TIMEZONE=UTC
-  LOCALE=en_US.UTF-8
-  ENABLE_FAIL2BAN=false
-  ENABLE_APPARMOR=false
-  ENABLE_AUTO_UPDATES=false
-  ENABLE_PODMAN=false
-  ENABLE_PI=false
-  ENABLE_CODEX=false
-  ENABLE_CLAUDE=false
-  ENABLE_OPENCLAW=false
-  ENABLE_MONITORING=false
-  export ADMIN_USER SSH_PUBLIC_KEYS HOSTNAME TIMEZONE LOCALE
 }
 
 teardown()
 {
-  rm -rf "$TEST_TMPDIR"
+  teardown_sandbox
 }
 
 # Minimal helper module so the runner has something to discover.
@@ -82,7 +40,7 @@ EOF
   [[ "$count" == "2" ]]
   [[ "$out" == *"10-a"* ]]
   [[ "$out" == *"20-b"* ]]
-  ! [[ "$out" == *"README"* ]]
+  refute [[ "$out" == *"README"* ]]
 }
 
 @test "runner_toposort_bash orders by dependency" {
@@ -109,19 +67,12 @@ EOF
   [[ -f "$BOOTSTRAP_STATE/10-a.installed" ]]
 }
 
-@test "runner_run_module skips install when check returns 0" {
-  cat >"$BOOTSTRAP_MODULES/10-a.sh" <<'EOF'
-mod_10_a_description() { echo "skip if installed"; }
-mod_10_a_stage()       { echo "1"; }
-mod_10_a_dependencies(){ echo ""; }
-mod_10_a_check()       { return 0; }
-mod_10_a_install()     { echo should-not-run > "$BOOTSTRAP_STATE/10-a.installed"; return 1; }
-mod_10_a_validate()    { return 0; }
-mod_10_a_rollback()    { :; }
-EOF
+@test "a module that was never applied runs even if check returns 0" {
+  make_module "10-a" </dev/null
   runner_load_modules
   runner_run_module "10-a"
-  [[ ! -f "$BOOTSTRAP_STATE/10-a.installed" ]]
+  runner_run_module "10-a"
+  [[ "$(cat "$TEST_TMPDIR/installed")" == "10-a" ]]
 }
 
 @test "runner_run_module triggers rollback on validate failure" {
@@ -135,7 +86,7 @@ mod_10_a_validate()    { return 1; }
 mod_10_a_rollback()    { rm -f "$BOOTSTRAP_STATE/10-a.installed"; }
 EOF
   runner_load_modules
-  ! runner_run_module "10-a"
+  refute runner_run_module "10-a"
   [[ ! -f "$BOOTSTRAP_STATE/10-a.installed" ]]
 }
 
@@ -201,7 +152,7 @@ mod_10_broken_check()       { return 1; }
 # no install/validate/rollback defined
 EOF
   runner_load_modules
-  ! runner_validate_module_api
+  refute runner_validate_module_api
 }
 
 @test "interactive action requires an explicit execute decision" {
@@ -234,7 +185,7 @@ mod_10_a_validate()    { return 0; }
 mod_10_a_rollback()    { :; }
 EOF
   runner_load_modules
-  ! runner_run_module "10-a"
+  refute runner_run_module "10-a"
   [[ ! -e "$BOOTSTRAP_STATE/created" ]]
 }
 
@@ -250,7 +201,7 @@ mod_10_a_validate()    { return 1; }
 mod_10_a_rollback()    { :; }
 EOF
   runner_load_modules
-  ! runner_run_module "10-a"
+  refute runner_run_module "10-a"
   [[ "$(cat "$BOOTSTRAP_STATE/config")" == "original" ]]
 }
 
@@ -258,5 +209,5 @@ EOF
   make_minimal_module "30-security" "" "2"
   BOOTSTRAP_FORCE=1
   runner_load_modules
-  ! runner_run_module "30-security"
+  refute runner_run_module "30-security"
 }

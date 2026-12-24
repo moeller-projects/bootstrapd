@@ -25,6 +25,15 @@ bootstrap_system_version()
   printf '%s\n' "$v"
 }
 
+bootstrap_system_codename()
+{
+  (
+    # shellcheck disable=SC1091
+    . /etc/os-release
+    printf '%s\n' "${VERSION_CODENAME:-}"
+  )
+}
+
 bootstrap_system_arch()
 {
   local a

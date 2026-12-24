@@ -1,0 +1,241 @@
+#!/usr/bin/env bash
+# tests/e2e/guest.sh FUNCTION — runs inside the VM as root; see host.sh.
+set -Eeuo pipefail
+cd /opt/bootstrapd
+
+check()
+{
+  local name="$1"
+  shift
+  if "$@"; then
+    printf 'PASS  %s\n' "$name"
+  else
+    printf 'FAIL  %s\n' "$name"
+    exit 1
+  fi
+}
+not()
+{
+  ! "$@"
+}
+as_admin()
+{
+  # A login shell, like a real SSH session.
+  sudo -iu admin bash -lc "$1"
+}
+deploy_may()
+{
+  sudo -n -l -U deploy "$@" >/dev/null 2>&1
+}
+state()
+{
+  sed -n 's/^status=//p' "state/$1.state" 2>/dev/null
+}
+
+# Lists what bootstrapd manages, to prove that nothing changed. T3 Code and the
+# agents it starts write to hidden files in agent's home at any time.
+snapshot()
+{
+  dpkg-query -W
+  find /etc /home /srv /usr/local -xdev \( -type f -o -type l -o -type d \) \
+    -printf '%p %m %u %g %l %s\n' 2>/dev/null |
+    grep -vE '/\.(cache|local|codex)/|^/srv/agent/\.|^/etc/(resolv|mtab)' | sort
+}
+
+# unchanged BEFORE — prints what is different from the snapshot BEFORE.
+unchanged()
+{
+  diff <(printf '%s\n' "$1") <(snapshot)
+}
+
+# Packages that the distro has too, but whose best version is Microsoft's.
+microsoft_replacements()
+{
+  dpkg-query -W -f '${Package}\n' |
+    grep -vE '^(dotnet|aspnetcore|netstandard)-|^packages-microsoft-prod$' |
+    xargs apt-cache policy | awk '
+      /^[^ ]/ { name = $1; found = 0 }
+      /^  Candidate:/ { best = $2; next }
+      /^ (\*\*\*|   ) [^ ]/ { found = ($1 == best || $2 == best); next }
+      found && /packages.microsoft.com/ { print name }'
+}
+
+dry_run()
+{
+  local before
+  before="$(snapshot)"
+  check "dry run succeeds" ./bootstrap.sh apply --dry-run
+  check "dry run changes nothing" unchanged "$before"
+  check "dry run records no state" not compgen -G 'state/*.state' >/dev/null
+}
+
+first_apply_stops_at_gate()
+{
+  # No terminal here, so nobody can answer the question.
+  check "apply stops at the gate" not ./bootstrap.sh apply
+  check "stage 1 is complete" test "$(state 25-filesystem)" = ok
+  check "20-users waits for the admin login" test "$(state 20-users)" = awaiting_admin_validation
+  check "30-security has not run" test -z "$(state 30-security)"
+}
+
+full_apply()
+{
+  check "apply succeeds" ./bootstrap.sh apply -y
+  check "the gate used the journal" grep -q 'SSH login as admin confirmed by the journal' state/bootstrap.log
+}
+
+verify()
+{
+  check "doctor reports no failure" ./bootstrap.sh doctor --json
+  check "doctor JSON is valid" jq -e '.summary.fail == 0' state/doctor.json
+  check "admin can clone into /srv/repos" as_admin 'git clone -q --depth 1 https://github.com/octocat/Hello-World.git /srv/repos/hello'
+  check "admin can create files in /srv/workspace" as_admin 'touch /srv/workspace/x'
+  check "admin runs a rootless container by short name" as_admin 'podman run --rm alpine echo container-ok'
+  check "root runs a container" podman run --rm docker.io/library/alpine true
+  check "admin installs npm packages without sudo" as_admin 'npm install -g --silent cowsay && cowsay ok >/dev/null'
+  check "admin installs another Node.js version without sudo" as_admin 'fnm install 24 >/dev/null 2>&1 && fnm exec --using=24 node -v | grep -q "^v24"'
+  check "admin creates a venv with uv" as_admin 'uv venv -q ~/venv && ~/venv/bin/python -V'
+  check "admin shell starts without errors" test -z "$(sudo -iu admin bash -lic true 2>&1 | grep -vE 'job control|terminal process group')"
+  check "admin zsh starts without errors" test -z "$(sudo -iu admin script -qec 'zsh -ic true' /dev/null)"
+  check "T3 Code answers" curl -fsS -o /dev/null "http://127.0.0.1:3773"
+  check "T3 Code runs only as agent" test "$(ps -eo user=,args= | awk '/[.]t3\/runtime/ && !/awk/ {print $1}' | sort -u)" = agent
+  check "T3 Code gives its terminals a real shell" grep -qzx 'SHELL=/bin/bash' "/proc/$(pgrep -u agent -f 't3 serve' | head -n 1)/environ"
+  check "T3 Code has no way to root" not sudo -u agent -H sudo -n true
+  check "agent runs claude" sudo -u agent -H claude --version
+  # The refused root login just before this counts as a failure.
+  check "fail2ban sees failed logins" test "$(fail2ban-client status sshd | sed -n 's/.*Total failed:[[:space:]]*//p')" -ge 1
+  fail2ban-client set sshd banip 192.0.2.7 >/dev/null
+  sleep 2
+  check "fail2ban bans reach the firewall" grep -q 192.0.2.7 <(
+    nft list ruleset 2>/dev/null
+    iptables-save 2>/dev/null
+  )
+  fail2ban-client set sshd unbanip 192.0.2.7 >/dev/null
+  check "deploy may restart services" deploy_may systemctl restart caddy
+  check "deploy may pull images" deploy_may podman pull docker.io/library/alpine:latest
+  check "deploy may not pass options" not deploy_may systemctl restart --root=/tmp caddy
+  check "deploy may not stop services" not deploy_may systemctl stop caddy
+  check "caddy answers locally" curl -fsS -o /dev/null http://127.0.0.1
+  check "Microsoft's repository replaces no distro package" test -z "$(microsoft_replacements)"
+  check "no failed units" test -z "$(systemctl --failed --plain --no-legend | grep -v cloud-init)"
+}
+
+second_apply_is_noop()
+{
+  local out before
+  before="$(snapshot)"
+  out="$(./bootstrap.sh apply -y)"
+  # Tailscale stays pending: the test has no tailnet to join.
+  check "second apply finds nothing to do" test -z "$(grep -E ' done$' <<<"$out" | grep -v 28-tailscale)"
+  check "second apply changes nothing" unchanged "$before"
+  check "forced apply succeeds" ./bootstrap.sh apply -y --force
+  check "forced apply changes nothing" unchanged "$before"
+  check "admin still reads .bashrc" as_admin 'cat ~/.bashrc >/dev/null'
+}
+
+move_ssh_port()
+{
+  sed -i 's/^SSH_PORT=.*/SSH_PORT=2222/; s/^HOSTNAME=.*/HOSTNAME=moved/' bootstrap.conf
+  check "apply moves SSH to port 2222" ./bootstrap.sh apply -y
+  check "sshd listens on 2222 only" test "$(sshd -T | grep -c '^port ')$(sshd -T | awk '/^port /{print $2}')" = 12222
+  check "firewall no longer allows port 22" not grep -qE '^22/tcp' <(ufw status)
+  check "hostname changed" test "$(hostnamectl --static)" = moved
+}
+
+after_reboot()
+{
+  local i
+  for ((i = 0; i < 60; i++)); do
+    [[ "$(systemctl is-system-running)" =~ running|degraded ]] && break
+    sleep 1
+  done
+  check "doctor passes after a reboot" ./bootstrap.sh doctor
+  check "T3 Code starts again after a reboot" curl -fsS --retry 30 --retry-delay 1 --retry-connrefused -o /dev/null "http://127.0.0.1:3773"
+  check "no failed units after a reboot" test -z "$(systemctl --failed --plain --no-legend | grep -v cloud-init)"
+}
+
+# reaches_ssh NAMESPACE ADDRESS — tries to connect to SSH from a namespace.
+reaches_ssh()
+{
+  ip netns exec "$1" timeout 3 bash -c "exec 3<>/dev/tcp/$2/2222" 2>/dev/null
+}
+
+# No tailnet here, so a virtual link into a network namespace plays tailscale0
+# and a second one plays the internet. UFW filters real connections on both.
+ssh_over_tailscale_only()
+{
+  local fake=/usr/local/bin/tailscale key
+  systemctl stop tailscaled
+  ip link delete tailscale0 2>/dev/null || true
+  ip netns add tailnet
+  ip netns add internet
+  ip link add tailscale0 type veth peer name peer0 netns tailnet
+  ip link add wan0 type veth peer name peer0 netns internet
+  ip address add 100.64.0.1/24 dev tailscale0
+  ip address add 192.0.2.1/24 dev wan0
+  ip link set tailscale0 up
+  ip link set wan0 up
+  ip -n tailnet address add 100.64.0.2/24 dev peer0
+  ip -n internet address add 192.0.2.2/24 dev peer0
+  ip -n tailnet link set peer0 up
+  ip -n internet link set peer0 up
+  printf '#!/bin/sh\n[ "$1" != ip ] || echo 100.64.0.1\n' >"$fake"
+  chmod 0755 "$fake"
+  sed -i 's/^SSH_ACCESS=.*/SSH_ACCESS=tailscale/' bootstrap.conf
+
+  apply_ssh_access()
+  {
+    BOOTSTRAP_LIB="$PWD/lib" BOOTSTRAP_STATE="$PWD/state" BOOTSTRAP_CONFIG="$PWD/bootstrap.conf" \
+      bash -Eeuo pipefail -c '. lib/load.sh; bootstrap_config_load; BOOTSTRAP_NON_INTERACTIVE=1; ensure_ssh_access'
+  }
+  check "SSH is reachable from everywhere before" reaches_ssh internet 192.0.2.1
+  check "SSH_ACCESS=tailscale without a tailnet login succeeds" apply_ssh_access
+  check "SSH stays public without a tailnet login" reaches_ssh internet 192.0.2.1
+
+  key="$(mktemp)"
+  ssh-keygen -q -t ed25519 -N '' -f "$key" <<<y >/dev/null
+  cp -p ~admin/.ssh/authorized_keys "$key.saved"
+  cat "$key.pub" >>~admin/.ssh/authorized_keys
+  check "admin logs in over the tailnet" ip netns exec tailnet ssh -i "$key" -p 2222 \
+    -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR admin@100.64.0.1 true
+  cp -p "$key.saved" ~admin/.ssh/authorized_keys
+  check "SSH_ACCESS=tailscale succeeds" apply_ssh_access
+  check "SSH is closed to the internet" not reaches_ssh internet 192.0.2.1
+  check "SSH is open to the tailnet" reaches_ssh tailnet 100.64.0.1
+
+  sed -i 's/^SSH_ACCESS=.*/SSH_ACCESS=public/' bootstrap.conf
+  check "SSH_ACCESS=public succeeds" apply_ssh_access
+  check "SSH is open to the internet again" reaches_ssh internet 192.0.2.1
+  rm -f -- "$fake" "$key" "$key.pub" "$key.saved"
+  ip link delete tailscale0
+  ip link delete wan0
+  ip netns delete tailnet
+  ip netns delete internet
+  systemctl start tailscaled
+}
+
+rollback_dry_run()
+{
+  local before
+  before="$(snapshot)"
+  check "rollback dry run succeeds" ./bootstrap.sh rollback --dry-run
+  check "rollback dry run changes nothing" unchanged "$before"
+  check "rollback dry run keeps the state" test "$(state 20-users)" = admin_validated
+}
+
+rollback_t3code()
+{
+  check "rollback 50-dev succeeds" ./bootstrap.sh rollback 50-dev
+  check "T3 Code is gone" test ! -e /srv/agent/.local/bin/t3
+  check "T3 Code no longer runs" not pgrep -f '[.]t3/runtime'
+  check "T3 Code keeps its projects" test -d /srv/agent/.t3/userdata
+}
+
+rollback_security()
+{
+  check "rollback 30-security succeeds" ./bootstrap.sh rollback 30-security
+  check "hardening drop-in is gone" test ! -e /etc/ssh/sshd_config.d/00-bootstrapd.conf
+  check "other modules keep their state" test "$(state 40-podman)" = ok
+}
+
+"$1"

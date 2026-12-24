@@ -14,92 +14,106 @@ mod_40_podman_dependencies()
 {
   echo "30-security"
 }
+mod_40_podman_config_keys()
+{
+  echo "ENABLE_PODMAN ADMIN_USER PODMAN_STORAGE PODMAN_REGISTRIES"
+}
+
+# "docker.io quay.io" -> "docker.io", "quay.io"
+_registries_conf()
+{
+  local registry list=""
+  for registry in $PODMAN_REGISTRIES; do
+    list+="${list:+, }\"$registry\""
+  done
+  cat <<EOS
+unqualified-search-registries = [$list]
+short-name-mode = "permissive"
+EOS
+}
+
+_storage_conf()
+{
+  cat <<EOS
+[storage]
+driver = "overlay"
+runroot = "/run/containers/storage"
+graphroot = "$PODMAN_STORAGE"
+
+[storage.options]
+mount_program = "/usr/bin/fuse-overlayfs"
+mountopt = "nodev"
+EOS
+}
+
+# _ensure_subids FILE USER — gives USER 65536 subordinate IDs after the highest
+# range in use. useradd does this for new users, not for existing ones.
+_ensure_subids()
+{
+  local file="$1" user="$2" start
+  if grep -qE "^${user}:" "$file" 2>/dev/null; then
+    return 0
+  fi
+  start="$(awk -F: 'BEGIN {max = 100000} $2 + $3 > max {max = $2 + $3} END {print max}' "$file" 2>/dev/null || echo 100000)"
+  ensure_line "$file" "${user}:${start}:65536"
+}
 
 mod_40_podman_check()
 {
-  command -v podman >/dev/null || return 1
-  command -v buildah >/dev/null || return 1
-  command -v skopeo >/dev/null || return 1
-  return 0
+  bootstrap_config_bool ENABLE_PODMAN || return 0
+  local cmd
+  for cmd in podman buildah skopeo; do
+    command -v "$cmd" >/dev/null || return 1
+  done
+  # Fails if registries.conf or storage.conf is broken.
+  podman info >/dev/null 2>&1
 }
 
 mod_40_podman_install()
 {
-  ensure_packages podman buildah skopeo uidmap fuse-overlayfs slirp4netns
+  bootstrap_config_bool ENABLE_PODMAN || return 0
+  # Before the packages: Podman's services start right after installation and
+  # would record another storage driver, which it refuses to change later.
+  ensure_file /etc/containers/registries.conf "$(_registries_conf)"$'\n'
+  ensure_file /etc/containers/storage.conf "$(_storage_conf)"$'\n'
+  ensure_packages podman buildah skopeo uidmap fuse-overlayfs slirp4netns \
+    dbus-user-session
+  # Podman only recommends these. Which ones it uses depends on its version.
+  ensure_packages_available passt netavark aardvark-dns containernetworking-plugins crun catatonit
 
-  local admin="${ADMIN_USER:-admin}"
+  _ensure_subids /etc/subuid "$ADMIN_USER"
+  _ensure_subids /etc/subgid "$ADMIN_USER"
 
-  # subuid + subgid so the admin user can map ranges for rootless containers.
-  if ! grep -qE "^${admin}:" /etc/subuid 2>/dev/null; then
-    log_info "configuring subuid/subgid for $admin"
-    ensure_line /etc/subuid "${admin}:100000:65536"
-    ensure_line /etc/subgid "${admin}:100000:65536"
-  fi
+  # Lingering lets user services (Quadlets) start without an open session.
+  ensure_linger "$ADMIN_USER"
 
-  # Enable lingering so user services (Quadlets) start without an open session.
-  if id "$admin" >/dev/null 2>&1; then
-    log_info "enabling linger for $admin"
-    if ((!BOOTSTRAP_DRY_RUN)); then
-      bootstrap_action_confirm "enable login linger for $admin" 1 || return 1
-      if ((!BOOTSTRAP_ACTION_SKIPPED)); then
-        register_rollback "$admin" "loginctl disable-linger $admin"
-        loginctl enable-linger "$admin" || return 1
-      fi
-    fi
-  fi
-
-  # registries.conf: search the configured registries.
-  local registries="${PODMAN_REGISTRIES:-docker.io quay.io ghcr.io}"
-  ensure_file /etc/containers/registries.conf \
-    $'unqualified-search-registries = ["'"${registries}"$'"]
-short-name-mode = "permissive"
-'
-
-  # storage.conf: enable fuse-overlayfs for unprivileged users.
-  ensure_file /etc/containers/storage.conf \
-    $'[storage]
-driver = "overlay"
-runroot = "/run/containers/storage"
-graphroot = "'"${PODMAN_STORAGE:-/var/lib/containers/storage}"$'"
-
-[storage.options]
-mount_program = "/usr/bin/fuse-overlayfs"
-mountopt = "nodev,metacopy=on"
-'
-
-  # Quadlet example installed under documentation (real module author copies
-  # to ~/.config/containers/systemd/ to activate). See files/quadlets/.
-  ensure_directory /usr/share/bootstrapx/quadlets/examples 0755 root:root
-  if [[ -f "$BOOTSTRAP_FILES/quadlets/hello.container" ]]; then
-    fs_copy "$BOOTSTRAP_FILES/quadlets/hello.container" \
-      /usr/share/bootstrapx/quadlets/examples/hello.container
-  fi
+  # An example to copy to ~/.config/containers/systemd/.
+  ensure_renamed /usr/share/bootstrapx /usr/share/bootstrapd
+  ensure_directory /usr/share/bootstrapd 0755 root:root
+  ensure_directory /usr/share/bootstrapd/quadlets 0755 root:root
+  ensure_directory /usr/share/bootstrapd/quadlets/examples 0755 root:root
+  fs_copy "$BOOTSTRAP_FILES/quadlets/hello.container" \
+    /usr/share/bootstrapd/quadlets/examples/hello.container
 }
 
 mod_40_podman_validate()
 {
-  command -v podman >/dev/null || {
-    log_error "podman not installed"
-    return 1
+  bootstrap_config_bool ENABLE_PODMAN || return 0
+  local rc=0
+  podman info >/dev/null || {
+    log_error "podman does not work as root"
+    rc=1
   }
-  command -v buildah >/dev/null || {
-    log_error "buildah not installed"
-    return 1
+  user_run "$ADMIN_USER" podman info >/dev/null || {
+    log_error "podman does not work for $ADMIN_USER"
+    rc=1
   }
-  command -v skopeo >/dev/null || {
-    log_error "skopeo not installed"
-    return 1
-  }
-  local admin="${ADMIN_USER:-admin}"
-  if id "$admin" >/dev/null 2>&1; then
-    su - "$admin" -s /bin/bash -c 'podman info >/dev/null 2>&1' ||
-      log_warn "rootless podman info failed for $admin (may need re-login for subuid/subgid)"
-  fi
-  return 0
+  return "$rc"
 }
 
 mod_40_podman_rollback()
 {
-  # Uninstall pods but keep registries.conf as a config; rely on package manager purge.
+  # Config files and linger are in the rollback registry. Packages, images,
+  # and containers stay.
   :
 }

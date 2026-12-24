@@ -1,17 +1,17 @@
 #!/usr/bin/env bash
 # modules/25-filesystem.sh — Stage 1: shared /srv hierarchy.
 #
-# /srv is the single source of truth for shared runtime data:
+# $SRV_ROOT is the single source of truth for shared runtime data:
 #   workspace/   human-readable working area, owned by admin
-#   repos/       shared git checkouts (CI/CD mounts here)
+#   repos/       shared git checkouts, owned by admin, readable by deploy
 #   cache/       package/build cache shared across users
 #   artifacts/   build outputs, container images, model snapshots
 #   logs/        service logs (besides /var/log)
-#   backups/     framework + per-module backups (rsync-friendly)
+#   backups/     framework + per-module backups (rsync-friendly), root only
 #   models/      LLM weights, fine-tunes (agent-owned)
 #
 # Per-user dotfiles and personal repos stay under /home/<user>.
-# This module only creates directories and sets baseline ownership.
+# This module sets owner and mode of these directories, not of their contents.
 set -Eeuo pipefail
 
 mod_25_filesystem_description()
@@ -26,97 +26,72 @@ mod_25_filesystem_dependencies()
 {
   echo "20-users"
 }
-
-_srv_root()
+mod_25_filesystem_config_keys()
 {
-  printf '%s\n' "${SRV_ROOT:-/srv}"
-}
-_admin_user()
-{
-  printf '%s\n' "${ADMIN_USER:-admin}"
-}
-_deploy_user()
-{
-  printf '%s\n' "${DEPLOY_USER:-deploy}"
-}
-_agent_user()
-{
-  printf '%s\n' "${AGENT_USER:-agent}"
+  echo "SRV_ROOT ADMIN_USER DEPLOY_USER AGENT_USER"
 }
 
-# Each entry: "<path> <mode> <owner>"
-SRV_LAYOUT=(
-  "$(_srv_root)                    0755 root:root"
-  "$(_srv_root)/workspace          0775 $(_admin_user):$(_admin_user)"
-  "$(_srv_root)/repos              0775 $(_admin_user):$(_deploy_user)"
-  "$(_srv_root)/cache              0775 root:root"
-  "$(_srv_root)/artifacts          0775 root:root"
-  "$(_srv_root)/logs               0775 root:root"
-  "$(_srv_root)/backups            0700 root:root"
-  "$(_srv_root)/models             0750 $(_agent_user):$(_agent_user)"
-  "$(_srv_root)/agent              0750 $(_agent_user):$(_agent_user)"
-  "$(_srv_root)/agent/workspace    0750 $(_agent_user):$(_agent_user)"
-  "$(_srv_root)/agent/cache        0750 $(_agent_user):$(_agent_user)"
-  "$(_srv_root)/agent/logs         0750 $(_agent_user):$(_agent_user)"
-  "$(_srv_root)/agent/models       0750 $(_agent_user):$(_agent_user)"
-)
+# One "<path> <mode> <owner>" per line.
+_srv_layout()
+{
+  cat <<EOS
+$SRV_ROOT                  0755 root:root
+$SRV_ROOT/workspace        0775 $ADMIN_USER:$ADMIN_USER
+$SRV_ROOT/repos            0775 $ADMIN_USER:$DEPLOY_USER
+$SRV_ROOT/cache            0775 $ADMIN_USER:$ADMIN_USER
+$SRV_ROOT/artifacts        0775 $ADMIN_USER:$ADMIN_USER
+$SRV_ROOT/logs             0775 $ADMIN_USER:$ADMIN_USER
+$SRV_ROOT/backups          0700 root:root
+$SRV_ROOT/models           0750 $AGENT_USER:$AGENT_USER
+$SRV_ROOT/agent            0750 $AGENT_USER:$AGENT_USER
+$SRV_ROOT/agent/workspace  0750 $AGENT_USER:$AGENT_USER
+$SRV_ROOT/agent/cache      0750 $AGENT_USER:$AGENT_USER
+$SRV_ROOT/agent/logs       0750 $AGENT_USER:$AGENT_USER
+$SRV_ROOT/agent/models     0750 $AGENT_USER:$AGENT_USER
+EOS
+}
 
 mod_25_filesystem_check()
 {
-  [[ -d "$(_srv_root)" ]] || return 1
-  [[ -d "$(_srv_root)/workspace" ]] || return 1
-  [[ -d "$(_srv_root)/agent" ]] || return 1
-  return 0
+  local path mode owner
+  while read -r path mode owner; do
+    [[ "$(stat -c '0%a %U:%G' -- "$path" 2>/dev/null)" == "$mode $owner" ]] || return 1
+  done < <(_srv_layout)
 }
 
 mod_25_filesystem_install()
 {
-  local entry path mode owner
-  for entry in "${SRV_LAYOUT[@]}"; do
-    # Use a here-string split; avoid eval, no expansion of user-controlled data.
-    path="${entry%% *}"
-    local rest="${entry#* }"
-    mode="${rest%% *}"
-    owner="${rest#* }"
+  local -a layout=()
+  local entry path mode owner home sub
+  mapfile -t layout < <(_srv_layout)
+  for entry in "${layout[@]}"; do
+    read -r path mode owner <<<"$entry"
     ensure_directory "$path" "$mode" "$owner"
   done
 
-  # Make the agent's runtime dirs match its workspace.
-  local agent
-  agent="$(_agent_user)"
-  if user_exists "$agent"; then
-    # Symlink the per-user agent home references into /srv/agent for tooling that
-    # expects $HOME/workspace, $HOME/cache, $HOME/logs, $HOME/models.
-    local home
-    home="$(getent passwd "$agent" | cut -d: -f6)"
-    for sub in workspace cache logs models; do
-      if [[ "$home/$sub" != "/srv/agent/$sub" ]]; then
-        ensure_symlink "$home/$sub" "/srv/agent/$sub"
-      fi
-    done
+  # An agent account that existed before keeps its home. Link the runtime
+  # directories there for tools that expect them in $HOME.
+  if user_exists "$AGENT_USER"; then
+    home="$(user_home "$AGENT_USER")"
+    if [[ "$home" != "$SRV_ROOT/agent" && -d "$home" ]]; then
+      for sub in workspace cache logs models; do
+        ensure_symlink "$home/$sub" "$SRV_ROOT/agent/$sub"
+      done
+    fi
   fi
-
-  # Backups: per-module backups already live under BOOTSTRAP_STATE/backups.
-  # Mirror a top-level /srv/backups for host-level rsync/snapshot tooling.
-  log_info "filesystem layout ready under $(_srv_root)"
 }
 
 mod_25_filesystem_validate()
 {
-  local entry path mode owner
-  for entry in "${SRV_LAYOUT[@]}"; do
-    path="${entry%% *}"
-    [[ -d "$path" ]] || {
-      log_error "missing: $path"
-      return 1
-    }
-  done
-  return 0
+  if ! mod_25_filesystem_check; then
+    log_error "owner or mode below $SRV_ROOT is not as expected"
+    return 1
+  fi
 }
 
 mod_25_filesystem_rollback()
 {
-  # Don't rm -rf /srv — too dangerous. Leave the directories in place; the
-  # next run will re-apply permissions if they drifted.
+  # The rollback registry removes directories this module created, but only
+  # while they are empty.
   :
 }

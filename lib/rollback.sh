@@ -1,6 +1,12 @@
 #!/usr/bin/env bash
 # lib/rollback.sh — action confirmation and transaction-scoped rollback.
 # Deps: log, fs.
+#
+# state/rollback.tsv holds one record per reversible change:
+#   <module>.<stamp>.<pid>.<random> \t time \t target \t shell command
+# Records outlive a successful run so `rollback [MODULE]` can undo it later.
+# They are replayed newest first, which ends at the original state even when a
+# file was changed several times.
 set -Eeuo pipefail
 
 _ROLLBACK_REGISTRY="${BOOTSTRAP_STATE:-/tmp}/rollback.tsv"
@@ -9,10 +15,31 @@ _ROLLBACK_REGISTRY="${BOOTSTRAP_STATE:-/tmp}/rollback.tsv"
 : "${BOOTSTRAP_DRY_RUN:=0}"
 BOOTSTRAP_TRANSACTION="${BOOTSTRAP_TRANSACTION:-}"
 export BOOTSTRAP_ACTION_SKIPPED=0
+
+# bootstrap_prompt_read VAR — reads one line from the operator. Uses
+# BOOTSTRAP_ACTION_INPUT (a file descriptor) if set, else stdin if it is a
+# terminal, else /dev/tty. Fails when there is nobody to ask.
+bootstrap_prompt_read()
+{
+  local -n _prompt_out="$1"
+  _prompt_out=""
+  if [[ -n "${BOOTSTRAP_ACTION_INPUT:-}" ]]; then
+    IFS= read -r _prompt_out <&"$BOOTSTRAP_ACTION_INPUT"
+  elif [[ -t 0 ]]; then
+    IFS= read -r _prompt_out
+  elif {
+    : </dev/tty
+  } 2>/dev/null; then
+    IFS= read -r _prompt_out </dev/tty
+  else
+    return 1
+  fi
+}
+
 # bootstrap_action_confirm LABEL [reversible]
 bootstrap_action_confirm()
 {
-  local label="$1" reversible="${2:-1}" answer input_fd="${BOOTSTRAP_ACTION_INPUT:-0}"
+  local label="$1" reversible="${2:-1}" answer
   BOOTSTRAP_ACTION_SKIPPED=0
 
   if ((BOOTSTRAP_DRY_RUN)) || ((!BOOTSTRAP_INTERACTIVE)) || ((BOOTSTRAP_NON_INTERACTIVE)); then
@@ -26,7 +53,7 @@ bootstrap_action_confirm()
     printf 'WARNING: this action is not automatically reversible. Continue? [y/N]: '
   fi
 
-  while IFS= read -r answer <&"$input_fd"; do
+  while bootstrap_prompt_read answer; do
     case "${answer,,}" in
       y | yes)
         return 0
@@ -34,6 +61,10 @@ bootstrap_action_confirm()
       s | skip)
         if [[ "$reversible" == "1" ]]; then
           BOOTSTRAP_ACTION_SKIPPED=1
+          # Tells the runner to record "partial", so the next run asks again.
+          if [[ -n "${BOOTSTRAP_STATE:-}" ]]; then
+            : >"$BOOTSTRAP_STATE/.skipped"
+          fi
           log_warn "skipped action: $label"
           return 0
         fi
@@ -58,6 +89,7 @@ bootstrap_transaction_begin()
 {
   local module="$1"
   [[ -n "${BOOTSTRAP_STATE:-}" ]] || return 0
+  ((BOOTSTRAP_DRY_RUN)) && return 0
   mkdir -p "$BOOTSTRAP_STATE"
   local stamp
   stamp="$(date -u +'%Y%m%dT%H%M%S')"
@@ -66,10 +98,13 @@ bootstrap_transaction_begin()
   : >>"$_ROLLBACK_REGISTRY"
 }
 
+# register_rollback TARGET COMMAND — COMMAND is evaluated by bash on rollback,
+# so quote paths with printf %q. Use fs_track for files.
 register_rollback()
 {
   local target="$1" cmd="$2"
   [[ -n "${BOOTSTRAP_STATE:-}" ]] || return 0
+  ((BOOTSTRAP_DRY_RUN)) && return 0
   mkdir -p "$BOOTSTRAP_STATE"
   local ts
   ts="$(date -u +'%Y-%m-%dT%H:%M:%SZ')"
@@ -82,60 +117,70 @@ register_rollback()
 }
 
 # replay_rollback [TRANSACTION_OR_MODULE]
-# Transaction records are selected exactly. Legacy records retain module filtering.
+# Replays matching records newest first and then forgets them. Without a
+# selector, every record is replayed, including those made outside a module.
 replay_rollback()
 {
   local selector="${1:-}"
   [[ -f "$_ROLLBACK_REGISTRY" ]] || return 0
 
-  local a b c d tx ts target cmd bk resolved failed=0
-  while IFS=$'\t' read -r a b c d; do
+  local -a lines=()
+  mapfile -t lines < <(tac -- "$_ROLLBACK_REGISTRY")
+  local line a b c d target cmd bk failed=0
+  for line in "${lines[@]}"; do
+    IFS=$'\t' read -r a b c d <<<"$line"
     [[ -n "$a" ]] || continue
     if [[ -n "$d" ]]; then
-      tx="$a"
-      ts="$b"
       target="$c"
       cmd="$d"
-      [[ -z "$selector" || "$tx" == "$selector" ]] || continue
+      [[ -z "$selector" || "$a" == "$selector" || "$a" == "$selector".* ]] || continue
     else
-      tx=""
-      ts="$a"
       target="$b"
       cmd="$c"
-      [[ -z "$selector" || "$target" == *"$selector"* ]] || continue
+      [[ -z "$selector" ]] || continue
     fi
 
-    bk="$(fs_find_latest_backup_for "$target")"
-    resolved="${cmd//<backup>/$bk}"
-    log_info "rolling back: $target"
+    # Records written before v0.3 name no specific backup.
+    if [[ "$cmd" == *"<backup>"* ]]; then
+      bk="$(fs_find_latest_backup_for "$target")"
+      cmd="${cmd//<backup>/$bk}"
+    fi
     if ((BOOTSTRAP_DRY_RUN)); then
-      log_info "would: $resolved"
-    elif eval "$resolved" 2>/dev/null; then
-      :
-    else
+      log_info "would roll back $target: $cmd"
+      continue
+    fi
+    log_info "rolling back: $target"
+    if ! eval "$cmd" </dev/null; then
       log_warn "rollback step failed (continuing): $target"
       failed=1
     fi
-  done < <(tac "$_ROLLBACK_REGISTRY")
+  done
 
+  if ((!BOOTSTRAP_DRY_RUN)); then
+    if [[ -n "$selector" ]]; then
+      bootstrap_transaction_clear "$selector"
+    else
+      bootstrap_rollback_clear
+    fi
+  fi
   return "$failed"
 }
 
+# bootstrap_transaction_clear [TRANSACTION_OR_MODULE]
 bootstrap_transaction_clear()
 {
-  local transaction="${1:-${BOOTSTRAP_TRANSACTION:-}}"
-  [[ -n "$transaction" && -f "$_ROLLBACK_REGISTRY" ]] || return 0
+  local selector="${1:-${BOOTSTRAP_TRANSACTION:-}}"
+  [[ -n "$selector" && -f "$_ROLLBACK_REGISTRY" ]] || return 0
   local tmp
   tmp="$(mktemp "${_ROLLBACK_REGISTRY}.XXXXXX")"
-  awk -F '\t' -v tx="$transaction" '$1 != tx' "$_ROLLBACK_REGISTRY" >"$tmp"
+  awk -F '\t' -v s="$selector" '!(NF > 3 && ($1 == s || index($1, s ".") == 1))' \
+    "$_ROLLBACK_REGISTRY" >"$tmp"
   mv -f -- "$tmp" "$_ROLLBACK_REGISTRY"
 }
 
+# Ends the transaction but keeps its records for a later `rollback`.
 bootstrap_transaction_commit()
 {
-  local transaction="${BOOTSTRAP_TRANSACTION:-}"
-  [[ -n "$transaction" ]] || return 0
-  bootstrap_transaction_clear "$transaction"
   BOOTSTRAP_TRANSACTION=""
   export BOOTSTRAP_TRANSACTION
 }
@@ -145,7 +190,6 @@ bootstrap_transaction_abort()
   local transaction="${BOOTSTRAP_TRANSACTION:-}" rc=0
   [[ -n "$transaction" ]] || return 0
   replay_rollback "$transaction" || rc=1
-  bootstrap_transaction_clear "$transaction"
   BOOTSTRAP_TRANSACTION=""
   export BOOTSTRAP_TRANSACTION
   return "$rc"
@@ -158,11 +202,23 @@ fs_find_latest_backup_for()
   local bucket
   bucket="$(printf '%s' "$target" | sha1sum | awk '{print $1}')"
   [[ -d "$BOOTSTRAP_STATE/backups/$bucket" ]] || return 0
-  find "$BOOTSTRAP_STATE/backups/$bucket" -type f -name "$(basename -- "$target").*" 2>/dev/null |
+  find "$BOOTSTRAP_STATE/backups/$bucket" -mindepth 1 -maxdepth 1 -name "$(basename -- "$target").*" 2>/dev/null |
     sort -r | sed -n '1p'
 }
 
 bootstrap_rollback_clear()
 {
   rm -f -- "$_ROLLBACK_REGISTRY"
+}
+
+# rollback_forget_target TARGET — drops the records of the current transaction
+# for TARGET, for changes that must survive even a failed run.
+rollback_forget_target()
+{
+  local target="$1" tmp
+  [[ -n "${BOOTSTRAP_TRANSACTION:-}" && -f "$_ROLLBACK_REGISTRY" ]] || return 0
+  tmp="$(mktemp "${_ROLLBACK_REGISTRY}.XXXXXX")"
+  TX="$BOOTSTRAP_TRANSACTION" TARGET="$target" awk -F '\t' \
+    '!($1 == ENVIRON["TX"] && $3 == ENVIRON["TARGET"])' "$_ROLLBACK_REGISTRY" >"$tmp"
+  mv -f -- "$tmp" "$_ROLLBACK_REGISTRY"
 }

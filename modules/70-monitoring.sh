@@ -12,88 +12,70 @@ mod_70_monitoring_stage()
 }
 mod_70_monitoring_dependencies()
 {
-  echo "50-dev"
+  echo "30-security"
+}
+mod_70_monitoring_config_keys()
+{
+  echo "ENABLE_MONITORING"
+}
+
+MONITORING_PACKAGES=(btop vnstat iotop iftop lm-sensors smartmontools)
+SMARTD_LINE='DEVICESCAN -a -o on -S on -n standby,q -W 4,35,40'
+
+# Virtual disks and sensors have nothing to report.
+_on_real_hardware()
+{
+  ! systemd-detect-virt --quiet
 }
 
 mod_70_monitoring_check()
 {
-  command -v btop >/dev/null || return 1
-  return 0
-}
-
-_install_gh_binary()
-{
-  local repo="$1" asset_pattern="$2" dest_path="$3"
-  local tmp
-  local url="https://github.com/${repo}/releases/latest/download/${asset_pattern}"
-  bootstrap_action_confirm "download ${asset_pattern} to ${dest_path}" 0 || return 1
-  tmp="$(mktemp -d)"
-  if ((BOOTSTRAP_DRY_RUN)); then
-    log_info "would fetch $url"
-    rm -rf "$tmp"
-    return 0
-  fi
-  if ! curl --fail --location --silent --show-error --connect-timeout 15 --max-time 600 \
-    -o "${tmp}/artifact" -- "$url"; then
-    rm -rf "$tmp"
-    return 1
-  fi
-  install -m 0755 "${tmp}/artifact" "$dest_path"
-  rm -rf "$tmp"
+  bootstrap_config_bool ENABLE_MONITORING || return 0
+  local package
+  for package in "${MONITORING_PACKAGES[@]}"; do
+    pkg_installed "$package" || return 1
+  done
+  svc_active vnstat
 }
 
 mod_70_monitoring_install()
 {
-  ensure_packages btop vnstat iotop lm-sensors smartmontools
+  bootstrap_config_bool ENABLE_MONITORING || return 0
+  ensure_packages "${MONITORING_PACKAGES[@]}"
+  # Not in Debian 12 or Ubuntu 24.04.
+  ensure_packages_available fastfetch
 
-  # fastfetch is in Debian bookworm-backports / Ubuntu 24.04 universe.
-  if ! command -v fastfetch >/dev/null 2>&1; then
-    if ((!BOOTSTRAP_DRY_RUN)); then
-      ensure_packages fastfetch || log_warn "fastfetch not in repos; skip"
-    fi
-  fi
-
-  # iftop is in repos; ensure installed.
-  ensure_packages iftop
-
-  # smartd: enable periodic short self-tests.
-  ensure_service_enabled smartd
-  if [[ -f /etc/smartd.conf ]]; then
-    if ! grep -qF "DEVICESCAN -a -o on -S on -n standby,q -W 4,35,40" /etc/smartd.conf; then
-      ensure_line /etc/smartd.conf \
-        'DEVICESCAN -a -o on -S on -n standby,q -W 4,35,40'
-      ensure_service_running smartd
-    fi
-  fi
-
-  # vnstat: enable collection.
   ensure_service_enabled vnstat
+  ensure_service_running vnstat
 
-  # lm-sensors: detect sensors non-interactively.
+  _on_real_hardware || return 0
+
+  # smartd: periodic short self-tests. `smartd` itself is only an alias.
+  ENSURE_CHANGED=0
+  if fs_file_exists /etc/smartd.conf; then
+    ensure_line /etc/smartd.conf "$SMARTD_LINE"
+  fi
+  ensure_service_enabled smartmontools
+  if ((ENSURE_CHANGED)) || ! svc_active smartmontools; then
+    ensure_service_restarted smartmontools
+  fi
+
   if ((!BOOTSTRAP_DRY_RUN)); then
-    bootstrap_action_confirm "detect hardware sensors" 0 || return 1
-    yes | sensors-detect --auto >/dev/null 2>&1 || return 1
+    bootstrap_action_confirm "detect hardware sensors" 0
+    sensors-detect --auto </dev/null >/dev/null 2>&1 || log_warn "sensors-detect found no sensors"
   fi
 }
 
 mod_70_monitoring_validate()
 {
-  command -v btop >/dev/null || {
-    log_error "btop missing"
+  mod_70_monitoring_check || {
+    log_error "monitoring packages are missing or vnstat is not running"
     return 1
   }
-  command -v smartctl >/dev/null || {
-    log_error "smartctl missing"
-    return 1
-  }
-  command -v vnstat >/dev/null || {
-    log_error "vnstat missing"
-    return 1
-  }
-  return 0
 }
 
 mod_70_monitoring_rollback()
 {
+  # Config and service changes are in the rollback registry. Packages stay.
   :
 }

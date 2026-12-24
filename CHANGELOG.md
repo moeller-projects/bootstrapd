@@ -1,11 +1,50 @@
 # Changelog
 
-All notable changes to BootstrapX are documented in this file.
+All notable changes to bootstrapd are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+
+After updating, the first `apply` runs every module once, because older state files do not say which configuration they were made for. Settings that older versions wrote to the wrong place are corrected.
+
+### Security
+- Root login is disabled only after an admin login is confirmed. The prompt used to read its answer from the list of modules, so it never waited and skipped the next module. The sudo and key checks now test what they claim.
+- A failing command stops a module and undoes its changes. Failures inside modules used to be ignored and recorded as `ok`.
+- SSH hardening moved to `/etc/ssh/sshd_config.d/00-bootstrapd.conf` and is verified with `sshd -T`, so cloud-init's drop-in can no longer re-enable passwords. Changing `SSH_PORT` works with Ubuntu's `ssh.socket`.
+- New `SSH_ACCESS=tailscale` closes SSH to the internet.
+- fnm, uv, starship, and yq are pinned with SHA-256 checksums. Tailscale comes from its signed apt repository.
+- `bootstrap.conf`, state, and backups are readable by root only. Release tarballs no longer include local files such as `bootstrap.conf`.
+- Microsoft's apt repository may only supply .NET. It used to replace distro packages as well, such as Podman's `containernetworking-plugins`.
+- `deploy` can no longer pass options to `systemctl`.
+
+### Added
+- `65-caddy` implements `ENABLE_CADDY`. `ENABLE_TMUX`, `ENABLE_MONITORING`, `ENABLE_PODMAN`, `PYTHON_VERSION`, and `DEPLOY_SUDO_RESTRICTED=false` now have an effect.
+- `ENABLE_T3CODE` installs T3 Code as a service of the agent user. `doctor` fails if T3 Code runs as root.
+- `make e2e` installs bootstrapd in VMs with Debian 12, Debian 13, and Ubuntu 24.04.
+- Config validation before the first change, warnings for unknown keys, `--verbose`, `-h`, `--version`, and a lock against parallel runs.
+- The admin user can run `npm install -g` and `fnm install` without sudo.
+
+### Fixed
+- `rollback` works after a successful apply, for a single module, and returns to the original file after several edits. `rollback --dry-run` changes nothing. Rolling back no longer deletes the deploy user's home or the admin's access.
+- Changed config keys are applied on the next run.
+- Fail2Ban reads the journal, so it starts on Debian 12 and later.
+- `/srv` directories get their intended owner and mode, so admin can clone into `/srv/repos`.
+- Podman's registry list, the `node`, `npm`, and `npx` links, monitoring packages, `needrestart`, `ruff`, `pipx`, and `black`.
+- Debian 13 no longer fails on `software-properties-common`.
+- `ensure_line` and `ensure_block` keep the mode and owner of the files they edit.
+- `doctor` checks that tools work for admin and agent, lists all checks in its JSON, and exits 1 on failure.
+- `bootstrap.sh`, `kickstart.sh`, and the pipelines are executable. `kickstart.sh` works with `curl | bash`.
+
+### Removed
+- `ENABLE_DOCKER`, which never did anything.
+- The `pi-agent`, `codex-agent`, and `claude-agent` user services, which called the tools with options they do not have.
+- The invalid AppArmor file `/etc/apparmor.d/boot_profile`.
+
+### Changed
+- `tailscale` and `pigeons` run after SSH hardening.
+- Renamed the project from BootstrapX to bootstrapd in all output, docs, URLs, artifact names, and managed paths. When the affected modules' install step next runs, existing `bootstrapx` files and shell blocks are renamed in place.
 
 ## [0.2.0] - 2026-07-10
 
@@ -52,6 +91,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Example config: `examples/bootstrap.conf.example`.
 - `Makefile` for `make shellcheck`, `make shfmt`, `make bats`, `make test`, `make doctor`.
 
-[Unreleased]: https://github.com/OWNER/bootstrapx/compare/v0.2.0...HEAD
-[0.2.0]: https://github.com/OWNER/bootstrapx/releases/tag/v0.2.0
-[0.1.0]: https://github.com/OWNER/bootstrapx/releases/tag/v0.1.0
+[Unreleased]: https://github.com/moeller-projects/bootstrapd/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/moeller-projects/bootstrapd/releases/tag/v0.2.0
+[0.1.0]: https://github.com/moeller-projects/bootstrapd/releases/tag/v0.1.0

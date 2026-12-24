@@ -15,6 +15,10 @@ mod_10_base_dependencies()
 {
   echo ""
 }
+mod_10_base_config_keys()
+{
+  echo "HOSTNAME TIMEZONE LOCALE ENABLE_AUTO_UPDATES"
+}
 
 BASE_PACKAGES=(
   sudo
@@ -24,8 +28,7 @@ BASE_PACKAGES=(
   wget
   gnupg
   lsb-release
-  apt-transport-https
-  software-properties-common
+  locales
   ufw
   chrony
   unattended-upgrades
@@ -35,6 +38,7 @@ BASE_PACKAGES=(
   htop
   git
   rsync
+  unzip
   bash-completion
 )
 
@@ -44,62 +48,57 @@ mod_10_base_check()
   for p in "${BASE_PACKAGES[@]}"; do
     pkg_installed "$p" || return 1
   done
-  return 0
+  [[ "$(hostnamectl --static)" == "$HOSTNAME" ]] || return 1
+  cmp -s /etc/localtime "/usr/share/zoneinfo/$TIMEZONE" || return 1
+  locale_generated "$LOCALE" || return 1
+  microsoft_repo_pinned
 }
 
 mod_10_base_install()
 {
-  pkg_update_index
-  bootstrap_action_confirm "upgrade installed system packages" 0 || return 1
-  if ((!BOOTSTRAP_DRY_RUN)); then
-    DEBIAN_FRONTEND=noninteractive apt-get -y upgrade
+  if ! microsoft_repo_pinned; then
+    ensure_microsoft_pin
   fi
+  pkg_update_index
+  bootstrap_action_confirm "upgrade installed system packages" 0
+  pkg_upgrade
   ensure_packages "${BASE_PACKAGES[@]}"
 
-  ensure_hostname "${HOSTNAME:-$(hostname)}"
-  ensure_timezone "${TIMEZONE:-UTC}"
-  ensure_locale "${LOCALE:-en_US.UTF-8}"
+  ensure_hostname "$HOSTNAME"
+  ensure_timezone "$TIMEZONE"
+  ensure_locale "$LOCALE"
 
-  # Shell: ensure bash-completion is wired up.
-  if [[ -f /etc/bash.bashrc ]] && ! grep -qF "bash_completion" /etc/bash.bashrc; then
-    ensure_line /etc/bash.bashrc '[[ -r /usr/share/bash-completion/bash_completion ]] && . /usr/share/bash-completion/bash_completion'
-  fi
-
-  # Auto-updates (unattended-upgrades is installed, but enable it).
   if bootstrap_config_bool ENABLE_AUTO_UPDATES; then
-    ensure_package unattended-upgrades
-    if [[ ! -f /etc/apt/apt.conf.d/20auto-upgrades ]]; then
-      ensure_file /etc/apt/apt.conf.d/20auto-upgrades \
-        $'APT::Periodic::Update-Package-Lists "1";
+    # Which updates qualify stays with the distro's 50unattended-upgrades,
+    # which covers security updates on Debian and Ubuntu.
+    ensure_file /etc/apt/apt.conf.d/20auto-upgrades \
+      'APT::Periodic::Update-Package-Lists "1";
 APT::Periodic::Unattended-Upgrade "1";
 APT::Periodic::AutocleanInterval "7";
 APT::Periodic::Download-Upgradeable-Packages "1";
 '
-    fi
     ensure_service_enabled unattended-upgrades
   fi
 
-  # chrony for time sync.
   ensure_service_enabled chrony
   ensure_service_running chrony
 }
 
 mod_10_base_validate()
 {
-  local p
+  local p rc=0
   for p in "${BASE_PACKAGES[@]}"; do
     pkg_installed "$p" || {
       log_error "missing package: $p"
-      return 1
+      rc=1
     }
   done
-  [[ "$(date +%Z)" != "UTC" ]] || true # UTC is fine; just a sanity hook.
-  return 0
+  return "$rc"
 }
 
 mod_10_base_rollback()
 {
-  # Removing the base packages would break the system. Rollback only removes
-  # what this module explicitly added and is otherwise a no-op.
+  # Removing the base packages would break the system. Changed files are
+  # restored from the rollback registry.
   :
 }

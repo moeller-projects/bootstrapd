@@ -1,8 +1,8 @@
-# BootstrapX
+# bootstrapd
 
 Idempotent, declarative, production-grade configuration management framework for Linux AI development servers, written in portable Bash.
 
-BootstrapX manages the **full lifecycle** of an Ubuntu 24.04 LTS or Debian 12/13 server: initial provisioning, ongoing reconciliation, validation, backup, and rollback. Every change goes through a single, tested set of helpers; every action is recorded; every failure is recoverable.
+bootstrapd manages the **full lifecycle** of an Ubuntu 24.04 LTS or Debian 12/13 server: initial provisioning, ongoing reconciliation, validation, backup, and rollback. Every change goes through a single, tested set of helpers; every action is recorded; every failure is recoverable.
 
 ```
 $ bootstrap status
@@ -17,12 +17,13 @@ MODULE                STATUS                 INSTALLED_AT
 50-dev                ok                     2026-07-10T11:02:48Z
 55-shell              ok                     2026-07-10T11:05:01Z
 60-ai                 ok                     2026-07-10T11:09:25Z
+65-caddy              ok                     2026-07-10T11:09:31Z
 70-monitoring         ok                     2026-07-10T11:11:55Z
 ```
 
 ## Why
 
-Long-lived AI development servers drift. Tools get upgraded, kernels change, `apt` autoupgrades pull in patches that change defaults, and the original bootstrap becomes stale. BootstrapX is built around the same idea as Terraform or NixOS: **describe the desired state, reconcile on demand, observe the delta**.
+Long-lived AI development servers drift. Tools get upgraded, kernels change, `apt` autoupgrades pull in patches that change defaults, and the original bootstrap becomes stale. bootstrapd is built around the same idea as Terraform or NixOS: **describe the desired state, reconcile on demand, observe the delta**.
 
 ## CLI
 
@@ -32,11 +33,11 @@ bootstrap.sh <command> [options]
 apply                  Reconcile the system to bootstrap.conf
 validate               Verify modules and config without applying
 status                 Show the recorded state of every module
-doctor                 Run the full diagnostic suite (Markdown + JSON)
+doctor                 Run the diagnostic suite; exits 1 if a check fails
 update                 Pull the latest framework and re-apply
-backup [DIR]           Snapshot the state directory
+backup [DIR]           Snapshot state and config
 restore SNAPSHOT       Restore state from a snapshot tarball
-rollback [MODULE]      Roll back changes
+rollback [MODULE]      Undo recorded changes
 clean                  Remove transient logs and tmp files
 version                Print version
 ```
@@ -51,10 +52,16 @@ Common options on `apply/validate/status/update`: `--safe`, `--force`, `--dry-ru
 |---|---|---|---|---|
 | `root` | bootstrap + emergency only | n/a | disabled after stage 1 | n/a |
 | `admin` | primary operator | bash/zsh | key only | full (NOPASSWD) |
-| `deploy` | CI/CD | nologin | off by default | restricted (reload/restart/podman pull only) |
+| `deploy` | CI/CD | nologin | off by default | restricted (reload/restart services, `podman pull`, `deploy-*`) |
 | `agent` | AI tooling runtime | nologin | never | never |
 
-AI applications always run under `agent` via systemd user services; they never execute as `admin`.
+Root installs all software once, for every user. `admin` does not own it but can run it, and adds personal tools without sudo: `npm install -g`, `fnm install`, and `uv tool install` write to `~/.local`.
+
+AI tools are meant to run as `agent`, which has no sudo and no SSH access:
+
+```bash
+sudo -u agent -H env -C /srv/agent/workspace claude
+```
 
 ## Filesystem
 
@@ -62,10 +69,10 @@ Shared runtime lives under `/srv`:
 
 ```
 /srv/workspace      admin-owned, group-writable
-/srv/repos          admin:deploy
-/srv/cache          shared
-/srv/artifacts      shared (build outputs, container images)
-/srv/logs           shared (service logs)
+/srv/repos          admin-owned, readable by deploy
+/srv/cache          admin-owned
+/srv/artifacts      admin-owned (build outputs, container images)
+/srv/logs           admin-owned (service logs)
 /srv/backups        root only (snapshot rsync target)
 /srv/models         agent-owned (LLM weights)
 /srv/agent/{workspace,cache,logs,models}  agent-owned runtime
@@ -76,18 +83,14 @@ Personal dotfiles and repos stay under `/home/<user>`.
 ## Quick start
 
 ```bash
-git clone https://github.com/OWNER/bootstrapx.git /opt/bootstrapx
-cd /opt/bootstrapx
+git clone https://github.com/moeller-projects/bootstrapd.git /opt/bootstrapd
+cd /opt/bootstrapd
 cp examples/bootstrap.conf.example bootstrap.conf
 $EDITOR bootstrap.conf         # set HOSTNAME, ADMIN_USER, SSH_PUBLIC_KEYS, GIT_USER_EMAIL
 
-# Fresh server: as root, run apply. Root login stays enabled.
-sudo ./bootstrap.sh apply --safe
-
-# Reconnect as admin in a NEW terminal.
-ssh admin@server
-cd /opt/bootstrapx
-sudo ./bootstrap.sh apply --safe    # continues into stage 2 (locks root out)
+# As root. After stage 1, apply asks you to log in as admin from a second
+# terminal. Only when that works does it disable root login and continue.
+./bootstrap.sh apply
 
 # Inspect state.
 sudo ./bootstrap.sh status
@@ -98,7 +101,7 @@ sudo ./bootstrap.sh doctor --json
 
 | Document | Purpose |
 |---|---|
-| [INSTALL.md](INSTALL.md) | Install BootstrapX, run it for the first time |
+| [INSTALL.md](INSTALL.md) | Install bootstrapd, run it for the first time |
 | [CONFIGURATION.md](CONFIGURATION.md) | Every `bootstrap.conf` knob |
 | [ARCHITECTURE.md](ARCHITECTURE.md) | Stages, modules, dependency graph, idempotency model |
 | [SECURITY.md](SECURITY.md) | Threat model, safe-bootstrap flow, SSH lockout prevention, agent sandbox |

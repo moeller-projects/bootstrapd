@@ -46,27 +46,54 @@ fs_atomic_write()
   local dir tmp
   dir="$(dirname -- "$path")"
   fs_mkdir_p "$dir"
-  tmp="$(mktemp "$dir/.bootstrapx.XXXXXX")"
+  tmp="$(mktemp "$dir/.bootstrapd.XXXXXX")"
   printf '%s' "$content" >"$tmp"
   chmod 0644 "$tmp"
   mv -f -- "$tmp" "$path"
 }
 
+# fs_replace_content PATH — atomically replaces the content of an existing file
+# with stdin. Keeps mode and owner, and writes through symlinks (dotfiles).
+fs_replace_content()
+{
+  local path tmp
+  path="$(readlink -f -- "$1")"
+  tmp="$(mktemp "$(dirname -- "$path")/.bootstrapd.XXXXXX")"
+  cat >"$tmp"
+  chmod --reference="$path" -- "$tmp"
+  if bootstrap_system_is_root; then
+    chown --reference="$path" -- "$tmp"
+  fi
+  mv -f -- "$tmp" "$path"
+}
+
+# fs_track PATH — registers the exact inverse of whatever is about to happen to
+# PATH: restore this very backup if it exists, remove it if it does not.
+fs_track()
+{
+  local path="$1" backup cmd
+  if [[ -e "$path" || -L "$path" ]]; then
+    backup="$(fs_backup_file "$path")" || return 1
+    printf -v cmd 'fs_restore_backup %q %q' "$backup" "$path"
+  else
+    printf -v cmd 'rm -f -- %q' "$path"
+  fi
+  register_rollback "$path" "$cmd"
+}
+
 fs_copy()
 {
   local src="$1" dst="$2"
+  if cmp -s -- "$src" "$dst"; then
+    return 0
+  fi
   bootstrap_action_confirm "copy file: $src -> $dst" 1 || return 1
   ((BOOTSTRAP_ACTION_SKIPPED)) && return 0
   if ((BOOTSTRAP_DRY_RUN)); then
     log_info "would cp $src $dst"
     return 0
   fi
-  if [[ -e "$dst" || -L "$dst" ]]; then
-    fs_backup_file "$dst" >/dev/null || true
-    register_rollback "$dst" "fs_restore_backup <backup> $dst"
-  else
-    register_rollback "$dst" "rm -f -- $dst"
-  fi
+  fs_track "$dst"
   fs_mkdir_p "$(dirname -- "$dst")"
   cp -f -- "$src" "$dst"
 }
@@ -126,7 +153,7 @@ fs_backup_file()
 fs_restore_backup()
 {
   local backup="$1" target="$2"
-  if [[ ! -e "$backup" ]]; then
+  if [[ ! -e "$backup" && ! -L "$backup" ]]; then
     log_warn "no backup to restore: $backup"
     return 1
   fi
@@ -135,7 +162,7 @@ fs_restore_backup()
     return 0
   fi
   fs_mkdir_p "$(dirname -- "$target")"
-  cp -a -- "$backup" "$target"
+  cp -aT --remove-destination -- "$backup" "$target"
 }
 
 # sha256 of a file or stdin. Echoes hex.

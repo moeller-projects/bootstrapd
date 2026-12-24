@@ -13,12 +13,12 @@ version="$(cat VERSION)"
 
 out_dir="${1:-$REPO_ROOT/release}"
 mkdir -p "$out_dir"
-tarball="$out_dir/bootstrapx-${version}.tar.gz"
+tarball="$out_dir/bootstrapd-${version}.tar.gz"
 
 step "building $tarball"
-tar --exclude='./release' --exclude='./.git' --exclude='./state/backups' \
-  --exclude='./pipelines/.tools' --exclude='./backups' \
-  -czf "$tarball" .
+# Only files that git knows about. The working directory also holds
+# bootstrap.conf, logs, and backups, which may contain secrets.
+git ls-files -z | tar --null --files-from=- -czf "$tarball"
 
 if [[ ! -s "$tarball" ]]; then
   die "tarball not produced"

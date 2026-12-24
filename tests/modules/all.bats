@@ -1,0 +1,265 @@
+#!/usr/bin/env bats
+# tests/modules/all.bats — properties every shipped module must have, and the
+# logic inside modules that can be checked without a machine to configure.
+# Real installs are covered by pipelines/e2e.sh.
+
+load ../test_helper
+
+setup()
+{
+  setup_sandbox "$(cd "$BATS_TEST_DIRNAME/../../modules" && pwd)"
+  runner_plan
+}
+
+teardown()
+{
+  teardown_sandbox
+}
+
+@test "every module defines the full API" {
+  runner_validate_module_api
+}
+
+@test "config keys declared by modules exist" {
+  local id key fn known=" ${_BOOTSTRAP_DEFAULTS[*]%%=*} "
+  for id in "${RUNNER_ORDER[@]}"; do
+    fn="$(_module_function_name "$id" config_keys)"
+    for key in $("$fn"); do
+      [[ "$known" == *" $key "* ]] || { echo "$id: unknown key $key" >&2; return 1; }
+    done
+  done
+}
+
+@test "every config key is read somewhere" {
+  local key
+  for key in "${_BOOTSTRAP_DEFAULTS[@]%%=*}"; do
+    grep -rqE "\\$\{?$key\b|config_bool $key|^$key |[ :]$key:" "$REPO/modules" "$REPO/lib/firewall.sh" "$REPO/lib/users.sh" ||
+      { echo "unused key: $key" >&2; return 1; }
+  done
+}
+
+@test "modules declare the config keys they read" {
+  local id key keys
+  for id in "${RUNNER_ORDER[@]}"; do
+    keys=" $("$(_module_function_name "$id" config_keys)") "
+    while read -r key; do
+      # The auth key is left out on purpose: see bootstrap_config_checksum.
+      [[ "$key" == TAILSCALE_AUTH_KEY || "$keys" == *" $key "* ]] ||
+        { echo "$id reads $key but does not declare it" >&2; return 1; }
+    done < <(grep -oE '\$\{?[A-Z][A-Z_]+|config_bool [A-Z_]+' "$BOOTSTRAP_MODULES/$id.sh" | grep -oE '[A-Z][A-Z_]+$' | sort -u |
+      grep -xF -f <(printf '%s\n' "${_BOOTSTRAP_DEFAULTS[@]%%=*}"))
+  done
+}
+
+@test "the example config loads without warnings and lists every key" {
+  local key
+  cp "$REPO/examples/bootstrap.conf.example" "$BOOTSTRAP_CONFIG"
+  [[ -z "$(bootstrap_config_load 2>&1)" ]]
+  for key in "${_BOOTSTRAP_DEFAULTS[@]%%=*}"; do
+    grep -qE "^#? ?$key=" "$BOOTSTRAP_CONFIG" || { echo "missing in example: $key" >&2; return 1; }
+    grep -qF "\`$key\`" "$REPO/CONFIGURATION.md" || { echo "missing in CONFIGURATION.md: $key" >&2; return 1; }
+  done
+}
+
+@test "SSH is hardened before Tailscale can hold up the run" {
+  local order=" ${RUNNER_ORDER[*]} "
+  [[ "$order" == *" 20-users "*" 30-security "*" 28-tailscale "* ]]
+}
+
+@test "optional modules are satisfied when disabled" {
+  local id
+  ENABLE_TAILSCALE=false ENABLE_PIGEONS=false ENABLE_PODMAN=false ENABLE_CADDY=false ENABLE_MONITORING=false
+  for id in 28-tailscale 29-pigeons 40-podman 65-caddy 70-monitoring; do
+    "$(_module_function_name "$id" check)"
+    "$(_module_function_name "$id" install)"
+    "$(_module_function_name "$id" validate)"
+  done
+}
+
+@test "25-filesystem parses its layout" {
+  local calls=""
+  user_exists() { return 1; }
+  ensure_directory() { calls+="$1|$2|$3;"; }
+  mod_25_filesystem_install
+  [[ "$calls" == *"/srv/backups|0700|root:root;"* ]]
+  [[ "$calls" == *"/srv/repos|0775|admin:deploy;"* ]]
+  [[ "$calls" == *"/srv/models|0750|agent:agent;"* ]]
+}
+
+@test "40-podman writes one entry per registry" {
+  PODMAN_REGISTRIES="docker.io quay.io ghcr.io"
+  _registries_conf | grep -qxF 'unqualified-search-registries = ["docker.io", "quay.io", "ghcr.io"]'
+}
+
+@test "40-podman gives out ID ranges that are free" {
+  printf 'a:100000:65536\nb:165536:65536\n' >"$TEST_TMPDIR/subuid"
+  _ensure_subids "$TEST_TMPDIR/subuid" admin
+  _ensure_subids "$TEST_TMPDIR/subuid" admin
+  [[ "$(tail -n 1 "$TEST_TMPDIR/subuid")" == "admin:231072:65536" ]]
+  [[ "$(wc -l <"$TEST_TMPDIR/subuid")" == "3" ]]
+}
+
+@test "20-users writes sudo rules that visudo accepts" {
+  command -v visudo >/dev/null || skip "visudo not installed"
+  local value
+  for value in true false; do
+    DEPLOY_SUDO_RESTRICTED=$value
+    _sudoers_deploy >"$TEST_TMPDIR/sudoers"
+    visudo -c -f "$TEST_TMPDIR/sudoers"
+  done
+  _sudoers_admin >"$TEST_TMPDIR/sudoers"
+  visudo -c -f "$TEST_TMPDIR/sudoers"
+}
+
+@test "20-users keeps a confirmed login only while admin and keys are the same" {
+  ensure_group() { :; }
+  ensure_user() { :; }
+  ensure_user_in_group() { :; }
+  ensure_permission() { :; }
+  _create_service_user() { :; }
+  ssh_install_authorized_keys() { :; }
+  sudoers_install_snippet() { :; }
+  SSH_PUBLIC_KEYS="key one"
+  mod_20_users_install
+  [[ "$(runner_state_get 20-users status)" == "awaiting_admin_validation" ]]
+  sed -i 's/^status=.*/status=admin_validated/' "$BOOTSTRAP_STATE/20-users.state"
+  mod_20_users_install
+  [[ "$(runner_state_get 20-users status)" == "admin_validated" ]]
+  SSH_PUBLIC_KEYS="key two"
+  mod_20_users_install
+  [[ "$(runner_state_get 20-users status)" == "awaiting_admin_validation" ]]
+}
+
+@test "30-security: the sshd drop-in wins over a permissive main config" {
+  command -v sshd >/dev/null || skip "sshd not installed"
+  ((EUID == 0)) || skip "sshd -T needs root"
+  mkdir "$TEST_TMPDIR/d"
+  ssh-keygen -q -t ed25519 -N '' -f "$TEST_TMPDIR/host"
+  SSHD_DROPIN="$TEST_TMPDIR/d/00-bootstrapd.conf"
+  _sshd_dropin >"$SSHD_DROPIN"
+  echo 'PasswordAuthentication yes' >"$TEST_TMPDIR/d/50-cloud-init.conf"
+  printf 'Include %s/*.conf\nHostKey %s\nPermitRootLogin yes\n' "$TEST_TMPDIR/d" "$TEST_TMPDIR/host" >"$TEST_TMPDIR/sshd_config"
+  mkdir -p /run/sshd
+  sshd_effective_config() {
+    sshd -T -f "$TEST_TMPDIR/sshd_config" -C user=root,host=x,addr=192.0.2.1
+  }
+  sshd_hardened
+  # A second port would stay open next to ours.
+  echo 'Port 2200' >>"$TEST_TMPDIR/sshd_config"
+  refute sshd_hardened
+}
+
+@test "SSH_ACCESS=tailscale never closes the public port before Tailscale is up" {
+  local FAKE_RULES=$'ufw allow 22/tcp\n'
+  ufw_has_rule() { grep -qxF "ufw $1" <<<"$FAKE_RULES"; }
+  ufw() {
+    case "$1" in
+      --force) shift 2; FAKE_RULES="$(grep -vxF "ufw $*" <<<"$FAKE_RULES")"$'\n' ;;
+      *) FAKE_RULES+="ufw $*"$'\n' ;;
+    esac
+  }
+  SSH_ACCESS=tailscale
+  tailscale_connected() { return 1; }
+  ensure_ssh_access
+  ufw_has_rule "allow 22/tcp"
+  tailscale_connected() { return 0; }
+  # Connected, but nobody has logged in that way yet.
+  tailscale_login_seen() { return 1; }
+  BOOTSTRAP_NON_INTERACTIVE=1
+  ensure_ssh_access
+  ufw_has_rule "allow 22/tcp"
+  tailscale_login_seen() { return 0; }
+  ensure_ssh_access
+  refute ufw_has_rule "allow 22/tcp"
+  ufw_has_rule "allow in on tailscale0 to any port 22 proto tcp"
+  # Tailscale being down for a moment does not reopen the port.
+  tailscale_connected() { return 1; }
+  ensure_ssh_access
+  refute ufw_has_rule "allow 22/tcp"
+  # Moving the port keeps it private.
+  SSH_PORT=2222
+  ensure_ssh_open 22
+  refute ufw_has_rule "allow 2222/tcp"
+  ufw_has_rule "allow in on tailscale0 to any port 2222 proto tcp"
+  SSH_PORT=22
+  SSH_ACCESS=public
+  ensure_ssh_access
+  ufw_has_rule "allow 22/tcp"
+}
+
+@test "50-dev: T3 Code is off by default and never runs as root or admin" {
+  local ran=""
+  net_run_installer_as() { ran+="installer:$1 "; }
+  user_run() { ran+="run:$1 "; [[ "$*" != *is-active* ]]; }
+  user_home() { echo "$TEST_TMPDIR/home"; }
+  ensure_package() { :; }
+  ensure_linger() { ran+="linger:$1 "; }
+  net_port_listening() { return 1; }
+  id() { echo 4242; }
+  sleep() { :; }
+  _install_t3code
+  [[ -z "$ran" ]]
+  ENABLE_T3CODE=true
+  _install_t3code
+  [[ "$ran" == *"linger:agent "*"installer:agent "* ]]
+  [[ "$ran" != *":root"* && "$ran" != *":admin"* ]]
+}
+
+@test "50-dev: T3 Code takes the next port when 3773 is in use" {
+  user_run() { shift; HOME="$TEST_TMPDIR" "$@"; }
+  net_port_listening() { [[ "$1" == 3773 ]]; }
+  _configure_t3code
+  _configure_t3code
+  [[ "$(cat "$TEST_TMPDIR/.t3/service.env")" == $'SHELL=/bin/bash\nT3CODE_PORT=3774' ]]
+  [[ "$(_t3code_port)" == 3774 ]]
+  echo 'T3CODE_PORT=1;id' >"$TEST_TMPDIR/.t3/service.env"
+  [[ "$(_t3code_port)" == 3773 ]]
+}
+
+@test "only a recent admin login from a tailnet address counts as proof" {
+  local line
+  journalctl() { echo "$line"; }
+  ADMIN_USER=admin
+  line="Accepted publickey for admin from 100.101.2.3 port 5 ssh2"
+  tailscale_login_seen
+  line="Accepted publickey for admin from fd7a:115c:a1e0::1 port 5 ssh2"
+  tailscale_login_seen
+  for line in \
+    "Accepted publickey for admin from 100.20.2.3 port 5 ssh2" \
+    "Accepted publickey for admin from 203.0.113.9 port 5 ssh2" \
+    "Accepted publickey for deploy from 100.101.2.3 port 5 ssh2" \
+    "Invalid user Accepted publickey for admin from 100.101.2.3 port 5"; do
+    refute tailscale_login_seen
+  done
+}
+
+@test "Microsoft's repository is pinned before packages are upgraded" {
+  local steps=""
+  pkg_installed() { return 0; }
+  MICROSOFT_PIN="$TEST_TMPDIR/pin"
+  refute microsoft_repo_pinned
+  refute mod_10_base_check
+  pkg_update_index() { steps+="update "; }
+  pkg_upgrade() { [[ -f "$MICROSOFT_PIN" ]] && steps+="upgrade-pinned "; return 9; }
+  mod_10_base_install || true
+  [[ "$steps" == "update upgrade-pinned "* ]]
+  microsoft_repo_pinned
+}
+
+@test "50-dev: Ubuntu's own .NET packages are preferred over Microsoft's" {
+  local installed=""
+  _dotnet_sdk_installed() { return 1; }
+  pkg_available() { return 0; }
+  _install_microsoft_repo() { echo "must not be used" >&2; return 1; }
+  ensure_package() { installed="$1"; }
+  _install_dotnet
+  [[ "$installed" == "dotnet-sdk-10.0" ]]
+}
+
+@test "50-dev: an npm prefix chosen by the admin is kept" {
+  user_exists() { return 0; }
+  user_home() { printf '%s\n' "$TEST_TMPDIR"; }
+  echo 'prefix=/elsewhere' >"$TEST_TMPDIR/.npmrc"
+  _configure_admin_npm
+  [[ "$(cat "$TEST_TMPDIR/.npmrc")" == "prefix=/elsewhere" ]]
+}

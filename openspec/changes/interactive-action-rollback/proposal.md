@@ -1,6 +1,6 @@
 ## Why
 
-BootstrapX currently prompts only for the stage-1 admin handoff. Module installation is otherwise opaque, and a failed install or validation invokes module rollback without replaying all registered rollback actions. Several helpers and modules also mutate state without registering an inverse operation.
+bootstrapd currently prompts only for the stage-1 admin handoff. Module installation is otherwise opaque, and a failed install or validation invokes module rollback without replaying all registered rollback actions. Several helpers and modules also mutate state without registering an inverse operation.
 
 Operators need a safe apply mode that pauses before each state-changing action, permits explicit continuation or skipping, and automatically reverts the active transaction when a reversible action or module validation fails.
 

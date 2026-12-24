@@ -144,117 +144,225 @@ runner_toposort_bash()
   done
 }
 
+# runner_exec ID PHASE — runs one module function in its own bash process.
+# `set -e` is ignored in any function called from `if`, `!`, `&&` or `||`, and
+# that applies to everything below it. A separate process has no such caller, so
+# the first failing command really stops the module. It also contains `die`,
+# `cd`, and PATH changes.
+runner_exec()
+{
+  local id="$1" phase="$2"
+  export BOOTSTRAP_ROOT BOOTSTRAP_LIB BOOTSTRAP_MODULES BOOTSTRAP_STATE BOOTSTRAP_CONFIG
+  export BOOTSTRAP_FILES BOOTSTRAP_TEMPLATES BOOTSTRAP_ACTION_INPUT
+  export BOOTSTRAP_DRY_RUN BOOTSTRAP_VERBOSE BOOTSTRAP_DEBUG BOOTSTRAP_FORCE
+  export BOOTSTRAP_INTERACTIVE BOOTSTRAP_NON_INTERACTIVE
+  # 8 is the lock; a daemon started by a module must not keep it.
+  bash "$BOOTSTRAP_LIB/module-exec.sh" "$id" "$phase" 8>&-
+}
+
+# runner_module_selected ID STAGE — honours --only and --stage.
+runner_module_selected()
+{
+  local id="$1" stage="$2"
+  [[ -z "${BOOTSTRAP_STAGE:-}" || "$stage" == "$BOOTSTRAP_STAGE" ]] &&
+    [[ -z "${BOOTSTRAP_ONLY:-}" || "$id" == "$BOOTSTRAP_ONLY" ]]
+}
+
+# runner_config_checksum ID — fingerprint of the config keys the module declares
+# in mod_NN_name_config_keys, or of the whole config if it declares none.
+runner_config_checksum()
+{
+  local fn
+  fn="$(_module_function_name "$1" config_keys)"
+  if declare -F -- "$fn" >/dev/null; then
+    # shellcheck disable=SC2046
+    bootstrap_config_checksum $("$fn")
+  else
+    bootstrap_config_checksum
+  fi
+}
+
+runner_module_checksum()
+{
+  sha256sum -- "$BOOTSTRAP_MODULES/$1.sh" | awk '{print $1}'
+}
+
+# runner_pending_reason ID — prints why install() has to run; prints nothing if
+# the module is up to date.
+runner_pending_reason()
+{
+  local id="$1"
+  if ((BOOTSTRAP_FORCE)); then
+    echo "forced"
+    return
+  fi
+  case "$(runner_state_get "$id" status)" in
+    ok | admin_validated | awaiting_admin_validation) ;;
+    "")
+      echo "not applied yet"
+      return
+      ;;
+    *)
+      echo "last run did not complete"
+      return
+      ;;
+  esac
+  if [[ "$(runner_state_get "$id" module_checksum)" != "$(runner_module_checksum "$id")" ]]; then
+    echo "the module changed"
+  elif [[ "$(runner_state_get "$id" config_checksum)" != "$(runner_config_checksum "$id")" ]]; then
+    echo "its configuration changed"
+  elif ! runner_exec "$id" check >&2; then
+    echo "the system drifted"
+  fi
+}
+
+# Without a full run nothing guarantees that prerequisites are in place.
+runner_dependencies_met()
+{
+  local id="$1" dep missing=""
+  [[ -n "${BOOTSTRAP_ONLY:-}${BOOTSTRAP_STAGE:-}" ]] || return 0
+  for dep in $(_module_dependencies "$id"); do
+    case "$(runner_state_get "$dep" status)" in
+      "" | failed) missing+=" $dep" ;;
+    esac
+  done
+  [[ -n "$missing" ]] || return 0
+  if ((BOOTSTRAP_DRY_RUN)); then
+    log_warn "$id needs modules that are not applied yet:$missing"
+    return 0
+  fi
+  log_error "$id needs modules that are not applied yet:$missing"
+  return 1
+}
+
 # Run a single module end to end.
 runner_run_module()
 {
   local id="$1"
-  local fn desc stage check_rc=0 rc=0
-  fn="$(_module_function_name "$id" "description")"
-  desc="$($fn)"
-  fn="$(_module_function_name "$id" "stage")"
-  stage="$($fn)"
+  local desc stage reason
+  desc="$("$(_module_function_name "$id" description)")"
+  stage="$("$(_module_function_name "$id" stage)")"
 
-  local req_stage="${BOOTSTRAP_STAGE:-}"
-  local req_only="${BOOTSTRAP_ONLY:-}"
-
-  if [[ -n "$req_stage" && "$stage" != "$req_stage" ]]; then
-    log_debug "skipping $id (stage $stage != requested $req_stage)"
-    return 0
-  fi
-  if [[ -n "$req_only" && "$id" != "$req_only" ]]; then
-    log_debug "skipping $id (not in --only)"
+  if ! runner_module_selected "$id" "$stage"; then
+    log_debug "skipping $id (not selected)"
     return 0
   fi
 
   log_step "module $id (stage $stage): $desc"
 
+  runner_dependencies_met "$id" || return 1
   if [[ "$stage" == "2" ]] && ! runner_safety_prerequisite; then
-    log_error "stage 2 safety prerequisite not met; refusing to continue"
-    log_error "reconnect as $ADMIN_USER from a second terminal and re-run ./bootstrap.sh --safe"
+    log_error "refusing to run $id: login as ${ADMIN_USER:-the admin user} is not confirmed"
     return 1
   fi
 
-  fn="$(_module_function_name "$id" "check")"
-  if ((BOOTSTRAP_FORCE)); then
-    check_rc=1
-    log_debug "force mode: ignoring check()"
-  else
-    "$fn" || check_rc=$?
+  reason="$(runner_pending_reason "$id")"
+  if [[ -z "$reason" ]]; then
+    log_success "$id is up to date"
+    return 0
+  fi
+  log_info "$id: $reason"
+
+  if ((BOOTSTRAP_DRY_RUN)); then
+    if ! runner_exec "$id" install; then
+      log_error "$id dry run failed"
+      return 1
+    fi
+    log_success "$id would be applied ($reason)"
+    return 0
   fi
 
-  if ((check_rc == 0)); then
-    log_debug "$id already satisfied; skipping install"
-  else
-    bootstrap_transaction_begin "$id"
-    fn="$(_module_function_name "$id" "install")"
-    if "$fn"; then
-      rc=0
-    else
-      rc=$?
+  rm -f -- "${BOOTSTRAP_STATE:?}/.skipped"
+  bootstrap_transaction_begin "$id"
+  local phase
+  for phase in install validate; do
+    if ! runner_exec "$id" "$phase"; then
+      log_error "$id $phase failed; undoing its changes"
+      bootstrap_transaction_abort || log_warn "$id: some changes could not be undone"
+      runner_exec "$id" rollback || log_warn "$id rollback hook failed"
+      runner_record_state "$id" failed
+      return 1
     fi
-    if ((rc != 0)); then
-      log_error "$id install failed"
-      bootstrap_transaction_abort || true
-      local rb_fn
-      rb_fn="$(_module_function_name "$id" "rollback")"
-      "$rb_fn" 2>/dev/null || true
-      return "$rc"
-    fi
-
-    fn="$(_module_function_name "$id" "validate")"
-    if "$fn"; then
-      rc=0
-    else
-      rc=$?
-    fi
-    if ((rc != 0)); then
-      log_error "$id validate failed"
-      bootstrap_transaction_abort || true
-      local rb_fn2
-      rb_fn2="$(_module_function_name "$id" "rollback")"
-      "$rb_fn2" 2>/dev/null || true
-      return "$rc"
-    fi
-  fi
-
-  # Only auto-record if the module didn't record its own status (e.g. 20-users
-  # records 'awaiting_admin_validation' then 'admin_validated' to gate stage 2).
-  if [[ ! -f "$BOOTSTRAP_STATE/${id}.state" ]]; then
-    runner_record_state "$id" "ok"
-  fi
+  done
   bootstrap_transaction_commit
+
+  if [[ -e "$BOOTSTRAP_STATE/.skipped" ]]; then
+    rm -f -- "${BOOTSTRAP_STATE:?}/.skipped"
+    runner_record_state "$id" partial
+    log_warn "$id done, except for the actions you skipped"
+    return 0
+  fi
+  # 20-users records its own status, which gates stage 2.
+  case "$(runner_state_get "$id" status)" in
+    admin_validated | awaiting_admin_validation) ;;
+    *) runner_record_state "$id" ok ;;
+  esac
   log_success "$id done"
 }
 
+# --- state files ---
+
+# runner_state_get ID KEY
+runner_state_get()
+{
+  local path="$BOOTSTRAP_STATE/$1.state"
+  [[ -r "$path" ]] || return 0
+  sed -n "s/^$2=//p" "$path" | tail -n 1
+}
+
+# runner_record_state ID STATUS [KEY=VALUE...]
 runner_record_state()
 {
   local id="$1" status="$2"
+  shift 2
   if ((BOOTSTRAP_DRY_RUN)); then
     return 0
   fi
-  local path="$BOOTSTRAP_STATE/${id}.state"
-  local ts
-  ts="$(date -u +'%Y-%m-%dT%H:%M:%SZ')"
-  local checksum=""
-  if [[ -d "$BOOTSTRAP_MODULES" ]]; then
-    checksum="$(sha256sum "$BOOTSTRAP_MODULES/${id}.sh" | awk '{print $1}')"
-  fi
-  cat >"$path" <<EOF
-status=${status}
-installed_at=${ts}
-module_checksum=${checksum}
-EOF
+  {
+    printf 'status=%s\n' "$status"
+    printf 'installed_at=%s\n' "$(date -u +'%Y-%m-%dT%H:%M:%SZ')"
+    printf 'module_checksum=%s\n' "$(runner_module_checksum "$id")"
+    printf 'config_checksum=%s\n' "$(runner_config_checksum "$id")"
+    if (($#)); then
+      printf '%s\n' "$@"
+    fi
+  } >"$BOOTSTRAP_STATE/${id}.state"
 }
 
+# The gate in front of stage 2: root login may only be disabled once the admin
+# user is known to work. --force does not bypass it.
 runner_safety_prerequisite()
 {
-  # Required state file from the users module, with status=awaiting_admin_validation cleared
-  # by a second-terminal reconnect.
-  local f="$BOOTSTRAP_STATE/20-users.state"
-  [[ -f "$f" ]] || return 1
-  local status
-  status="$(awk -F= '/^status=/{print $2}' "$f")"
-  [[ "$status" == "admin_validated" ]]
+  case "$(runner_state_get 20-users status)" in
+    admin_validated) return 0 ;;
+    awaiting_admin_validation)
+      if ((BOOTSTRAP_DRY_RUN)); then
+        log_info "would ask you to confirm the login as $ADMIN_USER"
+        return 0
+      fi
+      admin_access_confirm || return 1
+      sed -i 's/^status=.*/status=admin_validated/' "$BOOTSTRAP_STATE/20-users.state"
+      ;;
+    *)
+      if ((BOOTSTRAP_DRY_RUN)); then
+        log_info "would ask you to confirm the login as $ADMIN_USER"
+        return 0
+      fi
+      log_error "20-users has not been applied"
+      return 1
+      ;;
+  esac
+}
+
+# Only one run may change the system at a time.
+runner_lock()
+{
+  ((BOOTSTRAP_DRY_RUN)) && return 0
+  exec 8>"$BOOTSTRAP_STATE/.lock"
+  if ! flock -n 8; then
+    log_error "another bootstrapd run is in progress"
+    return 1
+  fi
 }
 
 runner_preflight()
@@ -277,56 +385,72 @@ runner_preflight()
     log_error "less than 5 GiB free on /"
     return 1
   }
+  # A "1 GB" server reports a little less than 1024 MiB.
   local mem
   mem="$(awk '/MemTotal/ {print int($2/1024)}' /proc/meminfo)"
-  ((mem >= 1024)) || {
+  ((mem >= 900)) || {
     log_error "less than 1 GiB RAM"
     return 1
   }
-  log_success "preflight ok (free disk >=${disk}G, RAM ${mem}MiB)"
+  log_success "preflight ok (${disk}G disk free, ${mem} MiB RAM)"
+}
+
+# runner_plan — loads every module and sets RUNNER_ORDER to their IDs in
+# dependency order.
+runner_plan()
+{
+  RUNNER_ORDER=()
+  local ids ordered
+  ids="$(runner_discover_modules)"
+  if [[ -z "$ids" ]]; then
+    log_warn "no modules found in $BOOTSTRAP_MODULES"
+    return 0
+  fi
+  runner_load_modules || return 1
+  runner_validate_module_api || return 1
+  if ! ordered="$(runner_toposort_bash <<<"$ids")" || [[ -z "$ordered" ]]; then
+    log_error "toposort failed"
+    return 1
+  fi
+  mapfile -t RUNNER_ORDER <<<"$ordered"
 }
 
 runner_run_all()
 {
   bootstrap_log_init
   bootstrap_config_load
+  bootstrap_config_validate || return 1
   bootstrap_config_summary
   runner_preflight || return 1
-  log_step "discovering modules"
-  local ids
-  ids="$(runner_discover_modules)"
-  if [[ -z "$ids" ]]; then
-    log_warn "no modules found in $BOOTSTRAP_MODULES"
-    return 0
-  fi
-  log_debug "modules discovered:"
-  while read -r id; do log_debug "  $id"; done <<<"$ids"
+  runner_lock || return 1
+  runner_plan || return 1
 
-  runner_load_modules || return 1
-  runner_validate_module_api || return 1
-  echo "test" >/dev/null
-
-  # Sort
-  local ordered
-  ordered="$(printf '%s\n' "$ids" | runner_toposort_bash)"
-  [[ -z "$ordered" ]] && {
-    log_error "toposort failed"
+  local id selected=0
+  log_info "execution plan: ${RUNNER_ORDER[*]}"
+  for id in "${RUNNER_ORDER[@]}"; do
+    if runner_module_selected "$id" "$("$(_module_function_name "$id" stage)")"; then
+      selected=1
+    fi
+  done
+  if ((!selected)); then
+    log_error "no module matches --only '${BOOTSTRAP_ONLY:-}' --stage '${BOOTSTRAP_STAGE:-}' (available: ${RUNNER_ORDER[*]:-none})"
     return 1
-  }
+  fi
 
-  log_step "execution plan:"
-  while read -r id; do
-    log_info "  - $id"
-  done <<<"$ordered"
+  # Ctrl-C and a dropped connection end the running module, which then counts as
+  # failed. The runner itself survives to undo the module's changes.
+  trap 'log_warn "interrupted"' INT TERM HUP
 
   local rc=0
-  while read -r id; do
+  # A for loop, not `while read`: modules and prompts need the real stdin.
+  for id in "${RUNNER_ORDER[@]}"; do
     if ! runner_run_module "$id"; then
       rc=1
-      log_error "aborting due to failure in $id"
+      log_error "stopped at $id; fix the cause and run apply again"
       break
     fi
-  done <<<"$ordered"
+  done
+  trap - INT TERM HUP
 
   if ((rc == 0)); then
     log_done "bootstrap complete"
@@ -334,31 +458,42 @@ runner_run_all()
   return "$rc"
 }
 
+# runner_rollback_all [MODULE] — undoes recorded changes, dependents first.
 runner_rollback_all()
 {
-  local target="${1:-}"
+  local target="${1:-}" i id rc=0 found=0
   bootstrap_log_init
-  if [[ -n "$target" ]]; then
-    log_step "rolling back module: $target"
-  else
-    log_step "rolling back everything"
-  fi
   bootstrap_config_load
-  local id fn
-  for f in "$BOOTSTRAP_MODULES"/*.sh; do
-    [[ -e "$f" ]] || continue
-    id="$(_module_id_from_filename "$f")"
-    if [[ -n "$target" && "$id" != "$target" ]]; then
+  runner_lock || return 1
+  runner_plan || return 1
+  log_step "rolling back ${target:-everything}"
+  for ((i = ${#RUNNER_ORDER[@]} - 1; i >= 0; i--)); do
+    id="${RUNNER_ORDER[i]}"
+    [[ -z "$target" || "$id" == "$target" ]] || continue
+    found=1
+    log_info "rolling back module $id"
+    replay_rollback "$id" || rc=1
+    if ((BOOTSTRAP_DRY_RUN)); then
       continue
     fi
-    # shellcheck disable=SC1090
-    . "$f"
-    fn="$(_module_function_name "$id" "rollback")"
-    if declare -F -- "$fn" >/dev/null; then
-      log_info "  $id"
-      "$fn" || log_warn "rollback step failed: $id"
-    fi
+    runner_exec "$id" rollback || {
+      log_warn "rollback hook failed: $id"
+      rc=1
+    }
+    rm -f -- "${BOOTSTRAP_STATE:?}/${id:?}.state"
   done
-  replay_rollback "$target"
-  log_done "rollback complete"
+  if ((!found)); then
+    log_error "no such module: $target (available: ${RUNNER_ORDER[*]:-none})"
+    return 1
+  fi
+  # Records made outside a module.
+  if [[ -z "$target" ]]; then
+    replay_rollback || rc=1
+  fi
+  if ((rc == 0)); then
+    log_done "rollback complete"
+  else
+    log_error "rollback finished with errors; see $BOOTSTRAP_STATE/bootstrap.log"
+  fi
+  return "$rc"
 }

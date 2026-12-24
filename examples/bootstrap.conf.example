@@ -1,8 +1,8 @@
-# BootstrapX configuration example.
+# bootstrapd configuration example.
 # Copy to ../bootstrap.conf and edit before running.
 #
 # Model: declarative desired state. Every knob the framework touches is here.
-# Anything missing uses the framework's default.
+# Anything missing uses the framework's default. Values with spaces need quotes.
 
 # ---------- Identity ----------
 HOSTNAME=ai-dev-01
@@ -15,12 +15,13 @@ DEPLOY_USER=deploy
 AGENT_USER=agent
 
 # DEPLOY_USER sandbox:
-#   true  -> deploy gets restricted sudo (reload/restart/podman pull only),
-#            no interactive shell, locked password.
+#   true  -> deploy may only reload/restart services, pull images with podman,
+#            and run /usr/local/bin/deploy-* as root.
 #   false -> deploy gets full sudo (NOT recommended).
 DEPLOY_SUDO_RESTRICTED=true
 
-# Allow the deploy user to log in via SSH (typically false; CI uses ephemeral keys).
+# Allow the deploy user to log in via SSH with SSH_PUBLIC_KEYS. Also gives it a
+# login shell instead of nologin.
 DEPLOY_SSH_ENABLED=false
 
 # ---------- Shared runtime hierarchy ----------
@@ -29,14 +30,22 @@ SRV_ROOT=/srv
 # ---------- Network ----------
 SSH_PORT=22
 
-# One SSH public key per line. Installed for ADMIN_USER.
+# Who may reach SSH through the firewall:
+#   public    -> everyone (key login only, Fail2Ban active)
+#   tailscale -> only devices in your tailnet. The public port is closed once
+#                Tailscale is connected and you have confirmed that it works.
+#                If Tailscale breaks later, you need your provider's console.
+SSH_ACCESS=public
+
+# One SSH public key per line. Installed for ADMIN_USER. bootstrapd stops before
+# changing anything if a line is not a valid key, so replace this example.
 # agent NEVER receives keys. deploy receives them only if DEPLOY_SSH_ENABLED=true.
 SSH_PUBLIC_KEYS="
 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIExamplek7XQ7ZQx replace-me-with-your-real-key
 "
 
-# Optional: if you want unattended Tailscale enrollment, set an auth key here.
-# Otherwise the bootstrap will prompt you to authenticate the second time you run it.
+# Optional: set an auth key for unattended Tailscale enrollment. Otherwise apply
+# prints a login link; with --non-interactive it leaves enrollment to you.
 ENABLE_TAILSCALE=true
 TAILSCALE_AUTH_KEY=
 
@@ -57,23 +66,31 @@ ENABLE_OLLAMA=false
 
 # ---------- Containers ----------
 ENABLE_PODMAN=true
-ENABLE_DOCKER=false
+# Image storage for root. Rootless users keep theirs in ~/.local/share/containers.
 PODMAN_STORAGE=/var/lib/containers/storage
 PODMAN_REGISTRIES="docker.io quay.io ghcr.io"
 
 # ---------- Developer tools ----------
 ENABLE_GITHUB_CLI=true
 ENABLE_ZSH=true
+# Also make zsh the login shell of ADMIN_USER.
+ENABLE_ZSH_DEFAULT=false
 ENABLE_STARSHIP=true
 ENABLE_TMUX=true
+# T3 Code: a server to use coding agents from your browser or phone. It runs as
+# AGENT_USER, so its agents have no root rights. See INSTALL.md for pairing.
+ENABLE_T3CODE=false
 NODE_VERSION=26
 DOTNET_CHANNEL=10.0
+# Installed next to the system Python, as python3.12.
 PYTHON_VERSION=3.12
 
 # ---------- Security ----------
 ENABLE_FAIL2BAN=true
 ENABLE_APPARMOR=true
 ENABLE_AUTO_UPDATES=true
+# Installs and starts Caddy. The firewall stays closed; to serve the internet:
+# sudo ufw allow 80,443/tcp
 ENABLE_CADDY=false
 
 # ---------- Monitoring ----------

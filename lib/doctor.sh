@@ -1,238 +1,276 @@
 #!/usr/bin/env bash
-# lib/doctor.sh — diagnostics: produces human-readable and JSON reports.
-# Deps: log, fs, system, services, network, packages, users, templates, config, ensure.
+# lib/doctor.sh — diagnostics: a human-readable report and, with --json,
+# state/doctor.json. Exits non-zero if a check fails.
+# Deps: all other libraries (at call time).
 set -Eeuo pipefail
 
-DOCTOR_JSON="${BOOTSTRAP_STATE:-/tmp}/doctor.json"
+# One "status<TAB>name<TAB>detail" entry per finished check.
+_DOCTOR_RESULTS=()
 
-# _doctor_check NAME COMMAND  → runs COMMAND, captures pass/fail + output.
-# The COMMAND string is evaluated in a subshell, so the caller must escape
-# any characters that would otherwise be subject to shell expansion.
+# _doctor_run LEVEL NAME COMMAND [ARGS...] — LEVEL is what a non-zero exit
+# means: "fail" for a broken guarantee, "warn" for something worth knowing.
+_doctor_run()
+{
+  local level="$1" name="$2" out status
+  shift 2
+  if out="$("$@" 2>&1 </dev/null)"; then
+    status=ok
+    out=""
+  else
+    status="$level"
+    out="$(head -n 3 <<<"$out")"
+  fi
+  printf '%-5s %s\n' "${status^^}" "$name"
+  if [[ -n "$out" ]]; then
+    sed 's/^/      /' <<<"$out"
+  fi
+  _DOCTOR_RESULTS+=("$status"$'\t'"$name"$'\t'"${out//$'\n'/ | }")
+}
+
 _doctor_check()
 {
-  local name="$1" cmd="$2"
-  local out rc=0
-  out="$(eval "$cmd" 2>&1)" || rc=$?
-  if ((rc == 0)); then
-    printf 'OK    %s\n' "$name"
-  else
-    printf 'FAIL  %s\n' "$name"
-    [[ -n "$out" ]] && printf '      %s\n' "$out" | head -5
-  fi
-  printf '%s\t%s\t%s\n' "$name" "$rc" "${out//$'\n'/ | }"
+  _doctor_run fail "$@"
+}
+_doctor_note()
+{
+  _doctor_run warn "$@"
+}
+_doctor_section()
+{
+  printf '\n-- %s --\n' "$1"
 }
 
-# Self-contained resource checks. These are defined as functions (not embedded
-# in strings) so the awk scripts can use $1 / $2 without bash re-interpreting them.
-
-_doctor_check_disk()
+_doctor_not()
 {
-  local avail_g
-  avail_g="$(df -BG / | awk 'NR==2 {gsub("G",""); print $4}')"
-  [[ "$avail_g" =~ ^[0-9]+$ ]] && ((avail_g >= 5))
+  ! "$@"
 }
 
-_doctor_check_memory()
+_doctor_disk()
 {
-  local mem
-  mem="$(awk '/MemTotal/ {print int($2/1024)}' /proc/meminfo)"
-  ((mem >= 1024))
-}
-
-_doctor_check_swap()
-{
-  local swap
-  swap="$(awk '/SwapTotal/ {print $2}' /proc/meminfo)"
-  ((swap > 0))
-}
-
-_doctor_check_gpu()
-{
-  [[ -e /dev/nvidia0 ]] || {
-    command -v lspci >/dev/null && lspci 2>/dev/null | grep -qi nvidia
+  local avail
+  avail="$(df --output=avail -BG / | awk 'NR==2 {gsub("G",""); print $1}')"
+  ((avail >= 5)) || {
+    echo "${avail}G free on /"
+    return 1
   }
 }
 
-_doctor_check_time_synced()
+_doctor_memory()
 {
-  timedatectl show -p NTPSynchronized --value 2>/dev/null | grep -qx yes
+  (($(awk '/MemTotal/ {print int($2/1024)}' /proc/meminfo) >= 900))
 }
 
-_doctor_check_agent_linger()
+_doctor_swap()
 {
-  local user="${1:-agent}"
-  loginctl show-user "$user" -p Linger --value 2>/dev/null | grep -qx yes
+  (($(awk '/SwapTotal/ {print $2}' /proc/meminfo) > 0))
+}
+
+_doctor_time_synced()
+{
+  [[ "$(timedatectl show -p NTPSynchronized --value)" == "yes" ]]
+}
+
+_doctor_dns()
+{
+  net_dns_resolves deb.debian.org || net_dns_resolves archive.ubuntu.com
+}
+
+_doctor_linger()
+{
+  [[ "$(loginctl show-user "$1" -p Linger --value)" == "yes" ]]
+}
+
+_doctor_no_root_t3code()
+{
+  if [[ -e /root/.config/systemd/user/t3code.service ]]; then
+    echo "its coding agents have full root access; see TROUBLESHOOTING.md"
+    return 1
+  fi
+}
+
+_doctor_shell_is()
+{
+  local shell
+  shell="$(user_shell "$1")"
+  [[ "$shell" == "$2" ]] || {
+    echo "shell is $shell"
+    return 1
+  }
+}
+
+_doctor_password_locked()
+{
+  [[ "$(passwd -S "$1" | awk '{print $2}')" == L* ]]
+}
+
+_doctor_no_keys()
+{
+  [[ ! -e "$(user_home "$1")/.ssh/authorized_keys" ]]
+}
+
+_doctor_keys()
+{
+  [[ "$(ssh_user_keycount "$1")" -gt 0 ]]
+}
+
+_doctor_owner()
+{
+  local actual
+  actual="$(stat -c '0%a %U:%G' -- "$1")"
+  [[ "$actual" == "$2 $3" ]] || {
+    echo "is $actual, expected $2 $3"
+    return 1
+  }
+}
+
+# Lists SSH rules that apply to everyone although SSH_ACCESS=tailscale.
+_doctor_ssh_exposure()
+{
+  if [[ -z "$(ssh_public_rules "$SSH_PORT")" ]]; then
+    return 0
+  fi
+  if [[ "$SSH_ACCESS" == "tailscale" ]]; then
+    echo "SSH_ACCESS=tailscale, but the firewall still allows port $SSH_PORT from anywhere"
+  else
+    echo "port $SSH_PORT is open to the internet; SSH_ACCESS=tailscale would close it"
+  fi
+  return 1
+}
+
+# Tools must work for the person who uses them, not only for root.
+_doctor_as()
+{
+  local user="$1"
+  shift
+  user_run "$user" "$@"
 }
 
 doctor_run()
 {
-  local json="${DOCTOR_JSON_OUTPUT:-0}"
   bootstrap_config_load
-  local report=""
+  bootstrap_system_require_root || return 1
+  local cmd entry
+  _DOCTOR_RESULTS=()
 
-  report+=$'\n'"== BootstrapX Doctor =="
+  printf '== bootstrapd Doctor ==\n'
 
-  report+=$'\n\n-- system --'
-  report+=$'\n'
-  report+="$(_doctor_check 'os' 'bootstrap_system_supported')"
-  report+=$'\n'
-  report+="$(_doctor_check 'root' 'bootstrap_system_is_root')"
-  report+=$'\n'
-  report+="$(_doctor_check 'arch' '[[ "$(uname -m)" == "x86_64" || "$(uname -m)" == "aarch64" ]]')"
+  _doctor_section system
+  _doctor_check "supported OS and architecture" bootstrap_system_supported
+  _doctor_check "bootstrap.conf is valid" bootstrap_config_validate
+  _doctor_check "disk free >=5G" _doctor_disk
+  _doctor_check "memory >=1G" _doctor_memory
+  _doctor_note "swap present" _doctor_swap
 
-  report+=$'\n\n-- network --'
-  report+=$'\n'
-  report+="$(_doctor_check 'internet' 'curl -fsS --connect-timeout 5 https://1.1.1.1 -o /dev/null')"
-  report+=$'\n'
-  report+="$(_doctor_check 'dns' 'getent hosts deb.debian.org || getent hosts archive.ubuntu.com')"
-  report+=$'\n'
-  report+="$(_doctor_check 'time synced' '_doctor_check_time_synced')"
+  _doctor_section network
+  _doctor_check "internet" net_tcp_probe 1.1.1.1 443
+  _doctor_check "dns" _doctor_dns
+  _doctor_note "time synced" _doctor_time_synced
+  if bootstrap_config_bool ENABLE_TAILSCALE; then
+    _doctor_note "tailscale connected" tailscale_connected
+  fi
 
-  report+=$'\n\n-- users (least-privilege model) --'
-  report+=$'\n'
-  report+="$(_doctor_check "user $ADMIN_USER exists" "id -u $ADMIN_USER")"
-  report+=$'\n'
-  report+="$(_doctor_check "$ADMIN_USER has authorized_keys" "[[ \$(ssh_user_keycount $ADMIN_USER) -gt 0 ]]")"
-  report+=$'\n'
-  report+="$(_doctor_check "$ADMIN_USER has sudo" "sudo -n -u $ADMIN_USER true")"
-  report+=$'\n'
-  report+="$(_doctor_check "$AGENT_USER exists" "id -u $AGENT_USER")"
-  report+=$'\n'
-  report+="$(_doctor_check "$AGENT_USER has nologin shell" '
-    shell=$(getent passwd "$1" | cut -d: -f7)
-    [[ "$shell" == "/usr/sbin/nologin" || "$shell" == "/bin/false" ]]
-  ' "$AGENT_USER")"
-  report+=$'\n'
-  report+="$(_doctor_check "$AGENT_USER password locked" "passwd -S $AGENT_USER | grep -qE '^[^ ]+ L '")"
-  report+=$'\n'
-  report+="$(_doctor_check "$AGENT_USER has no authorized_keys" '! [[ -f "$(getent passwd "$1" | cut -d: -f6)/.ssh/authorized_keys" ]]' "$AGENT_USER")"
-  report+=$'\n'
-  report+="$(_doctor_check "$AGENT_USER cannot sudo" "! sudo -n -u $AGENT_USER true 2>/dev/null")"
+  _doctor_section "users (least-privilege model)"
+  _doctor_check "$ADMIN_USER exists" user_exists "$ADMIN_USER"
+  _doctor_check "$ADMIN_USER has a valid SSH key" _doctor_keys "$ADMIN_USER"
+  _doctor_check "$ADMIN_USER has passwordless sudo" user_can_sudo "$ADMIN_USER"
+  _doctor_check "$AGENT_USER exists" user_exists "$AGENT_USER"
+  _doctor_check "$AGENT_USER has nologin shell" _doctor_shell_is "$AGENT_USER" /usr/sbin/nologin
+  _doctor_check "$AGENT_USER password locked" _doctor_password_locked "$AGENT_USER"
+  _doctor_check "$AGENT_USER has no authorized_keys" _doctor_no_keys "$AGENT_USER"
+  _doctor_check "$AGENT_USER cannot sudo" _doctor_not user_can_sudo "$AGENT_USER"
 
-  report+=$'\n\n-- filesystem --'
-  report+=$'\n'
-  report+="$(_doctor_check '/srv exists' '[[ -d /srv ]]')"
-  report+=$'\n'
-  report+="$(_doctor_check '/srv/workspace exists' '[[ -d /srv/workspace ]]')"
-  report+=$'\n'
-  report+="$(_doctor_check '/srv/agent exists' '[[ -d /srv/agent ]]')"
-  report+=$'\n'
-  report+="$(_doctor_check '/srv/models exists' '[[ -d /srv/models ]]')"
+  _doctor_section filesystem
+  _doctor_check "$SRV_ROOT/workspace" _doctor_owner "$SRV_ROOT/workspace" 0775 "$ADMIN_USER:$ADMIN_USER"
+  _doctor_check "$SRV_ROOT/repos" _doctor_owner "$SRV_ROOT/repos" 0775 "$ADMIN_USER:$DEPLOY_USER"
+  _doctor_check "$SRV_ROOT/backups" _doctor_owner "$SRV_ROOT/backups" 0700 root:root
+  _doctor_check "$SRV_ROOT/models" _doctor_owner "$SRV_ROOT/models" 0750 "$AGENT_USER:$AGENT_USER"
+  _doctor_check "$SRV_ROOT/agent" _doctor_owner "$SRV_ROOT/agent" 0750 "$AGENT_USER:$AGENT_USER"
 
-  report+=$'\n\n-- services --'
-  report+=$'\n'
-  report+="$(_doctor_check 'sshd installed' 'command -v sshd')"
-  report+=$'\n'
-  report+="$(_doctor_check 'sshd config valid' 'sshd -t')"
-  report+=$'\n'
-  report+="$(_doctor_check 'sshd running' 'svc_active ssh || svc_active sshd')"
-
+  _doctor_section security
+  _doctor_check "sshd config valid" sshd_validate
+  _doctor_check "sshd hardening effective" sshd_hardened
+  _doctor_check "sshd listens on port $SSH_PORT" net_port_listening "$SSH_PORT"
+  _doctor_check "firewall active" ufw_active
+  _doctor_note "SSH not open to the internet" _doctor_ssh_exposure
   if bootstrap_config_bool ENABLE_FAIL2BAN; then
-    report+=$'\n'
-    report+="$(_doctor_check 'fail2ban enabled' 'svc_enabled fail2ban')"
+    _doctor_check "fail2ban sshd jail running" fail2ban-client status sshd
   fi
-
   if bootstrap_config_bool ENABLE_APPARMOR; then
-    report+=$'\n'
-    report+="$(_doctor_check 'apparmor enabled' 'aa-enabled')"
+    _doctor_check "apparmor enabled" aa-enabled
+    _doctor_check "apparmor profiles loaded" _doctor_not svc_failed apparmor
+  fi
+  if bootstrap_config_bool ENABLE_AUTO_UPDATES; then
+    _doctor_check "automatic updates enabled" svc_enabled unattended-upgrades
   fi
 
-  report+=$'\n\n-- containers --'
   if bootstrap_config_bool ENABLE_PODMAN; then
-    report+=$'\n'
-    report+="$(_doctor_check 'podman installed' 'command -v podman')"
-    report+=$'\n'
-    report+="$(_doctor_check 'podman runs rootless' "su - $ADMIN_USER -s /bin/bash -c 'podman info >/dev/null 2>&1'")"
+    _doctor_section containers
+    _doctor_check "podman works for root" podman info
+    _doctor_check "podman works for $ADMIN_USER" _doctor_as "$ADMIN_USER" podman info
   fi
 
-  report+=$'\n\n-- git --'
-  report+=$'\n'
-  report+="$(_doctor_check 'git' 'command -v git')"
-  if bootstrap_config_bool ENABLE_GITHUB_CLI; then
-    report+=$'\n'
-    report+="$(_doctor_check 'gh' 'command -v gh')"
+  _doctor_section "tools, run as $ADMIN_USER"
+  local -a tools=(git git-lfs node npm bun python3 "python$PYTHON_VERSION" uv pipx ruff black dotnet
+    rg fd bat fzf yq direnv btop)
+  bootstrap_config_bool ENABLE_GITHUB_CLI && tools+=(gh)
+  bootstrap_config_bool ENABLE_ZSH && tools+=(zsh)
+  bootstrap_config_bool ENABLE_STARSHIP && tools+=(starship)
+  for cmd in "${tools[@]}"; do
+    _doctor_check "$cmd" _doctor_as "$ADMIN_USER" "$cmd" --version
+  done
+  if bootstrap_config_bool ENABLE_TMUX; then
+    _doctor_check "tmux" _doctor_as "$ADMIN_USER" tmux -V
+  fi
+  if bootstrap_config_bool ENABLE_MONITORING; then
+    _doctor_check "vnstat running" svc_active vnstat
+    _doctor_check "smartctl" _doctor_as "$ADMIN_USER" /usr/sbin/smartctl --version
   fi
 
-  report+=$'\n\n-- developer tools --'
-  report+=$'\n'
-  report+="$(_doctor_check 'node' 'command -v node')"
-  report+=$'\n'
-  report+="$(_doctor_check 'bun' 'command -v bun')"
-  report+=$'\n'
-  report+="$(_doctor_check 'python3' 'command -v python3')"
-  report+=$'\n'
-  report+="$(_doctor_check 'uv' 'command -v uv')"
-  report+=$'\n'
-  report+="$(_doctor_check 'dotnet' 'command -v dotnet')"
-  report+=$'\n'
-  report+="$(_doctor_check 'zsh' 'command -v zsh')"
-  report+=$'\n'
-  report+="$(_doctor_check 'starship' 'command -v starship')"
-  report+=$'\n'
-  report+="$(_doctor_check 'btop' 'command -v btop')"
+  _doctor_section "ai tools, run as $AGENT_USER"
+  for entry in ENABLE_OPENCLAW:openclaw ENABLE_PI:pi ENABLE_CODEX:codex ENABLE_CLAUDE:claude ENABLE_OLLAMA:ollama; do
+    if bootstrap_config_bool "${entry%%:*}"; then
+      _doctor_check "${entry#*:}" _doctor_as "$AGENT_USER" "${entry#*:}" --version
+    fi
+  done
+  if bootstrap_config_bool ENABLE_T3CODE; then
+    _doctor_check "T3 Code runs as $AGENT_USER" _doctor_as "$AGENT_USER" systemctl --user is-active t3code.service
+  fi
+  _doctor_check "T3 Code does not run as root" _doctor_no_root_t3code
+  _doctor_note "$AGENT_USER has linger enabled" _doctor_linger "$AGENT_USER"
 
-  report+=$'\n\n-- ai tools --'
-  if bootstrap_config_bool ENABLE_PI; then
-    report+=$'\n'
-    report+="$(_doctor_check 'pi' 'command -v pi')"
-  fi
-  if bootstrap_config_bool ENABLE_CODEX; then
-    report+=$'\n'
-    report+="$(_doctor_check 'codex' 'command -v codex')"
-  fi
-  if bootstrap_config_bool ENABLE_CLAUDE; then
-    report+=$'\n'
-    report+="$(_doctor_check 'claude' 'command -v claude')"
-  fi
-  if bootstrap_config_bool ENABLE_OPENCLAW; then
-    report+=$'\n'
-    report+="$(_doctor_check 'openclaw' 'command -v openclaw || [[ -d /opt/openclaw ]]')"
-  fi
-  # Agent user services
-  if id "$AGENT_USER" >/dev/null 2>&1; then
-    report+=$'\n'
-    report+="$(_doctor_check "$AGENT_USER has linger enabled" "_doctor_check_agent_linger $AGENT_USER")"
-  fi
+  local fails=0 warns=0
+  for entry in "${_DOCTOR_RESULTS[@]}"; do
+    case "${entry%%$'\t'*}" in
+      fail) fails=$((fails + 1)) ;;
+      warn) warns=$((warns + 1)) ;;
+    esac
+  done
+  printf '\n%d checks: %d failed, %d warnings\n' "${#_DOCTOR_RESULTS[@]}" "$fails" "$warns"
 
-  report+=$'\n\n-- resources --'
-  report+=$'\n'
-  report+="$(_doctor_check 'disk free >=5G' '_doctor_check_disk')"
-  report+=$'\n'
-  report+="$(_doctor_check 'memory >=1G' '_doctor_check_memory')"
-  report+=$'\n'
-  report+="$(_doctor_check 'swap present' '_doctor_check_swap')"
-
-  report+=$'\n\n-- hardware --'
-  report+=$'\n'
-  report+="$(_doctor_check 'GPU detected (nvidia)' '_doctor_check_gpu')"
-
-  printf '%s\n' "$report"
-
-  if [[ "$json" == "1" ]]; then
-    doctor_to_json "$report" >"$DOCTOR_JSON"
-    printf '\nJSON report written to %s\n' "$DOCTOR_JSON"
+  if [[ "${DOCTOR_JSON_OUTPUT:-0}" == "1" ]]; then
+    _doctor_json "$fails" "$warns" >"$BOOTSTRAP_STATE/doctor.json"
+    printf 'JSON report written to %s\n' "$BOOTSTRAP_STATE/doctor.json"
   fi
+  ((fails == 0))
 }
 
-doctor_to_json()
+_doctor_json()
 {
-  local rpt="$1"
-  if ! command -v python3 >/dev/null 2>&1; then
-    printf '{"error":"python3 required for json report"}\n'
-    return 0
-  fi
-  python3 - "$rpt" <<'PY'
-import sys, json, re
-text = sys.argv[1]
-checks = []
-for line in text.splitlines():
-    m = re.match(r'^(OK|FAIL)\s+(\S+)\s*$', line)
-    if m:
-        checks.append({'status': m.group(1).lower(), 'name': m.group(2)})
-summary = {
-  'ok': sum(1 for c in checks if c['status'] == 'ok'),
-  'fail': sum(1 for c in checks if c['status'] == 'fail'),
+  local fails="$1" warns="$2" total="${#_DOCTOR_RESULTS[@]}" entry status name detail sep=""
+  printf '{\n  "summary": {"ok": %d, "warn": %d, "fail": %d},\n  "checks": [' \
+    $((total - fails - warns)) "$warns" "$fails"
+  for entry in "${_DOCTOR_RESULTS[@]}"; do
+    IFS=$'\t' read -r status name detail <<<"$entry"
+    printf '%s\n    {"status": "%s", "name": "%s", "detail": "%s"}' "$sep" \
+      "$status" "$(_doctor_json_escape "$name")" "$(_doctor_json_escape "$detail")"
+    sep=","
+  done
+  printf '\n  ]\n}\n'
 }
-print(json.dumps({'summary': summary, 'checks': checks}, indent=2))
-PY
+
+_doctor_json_escape()
+{
+  local s="${1//[[:cntrl:]]/ }"
+  s="${s//\\/\\\\}"
+  printf '%s' "${s//\"/\\\"}"
 }

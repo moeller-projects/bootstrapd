@@ -1,12 +1,15 @@
 #!/usr/bin/env bash
 # modules/50-dev.sh — Stage 3: language runtimes (Node, Bun, Python, .NET).
-# Git/GitHub CLI/delta/Git LFS live in 45-git.sh.
-# Shell tooling (zsh, starship, fzf, zoxide, bat, eza, ripgrep, fd, jq, yq,
-# tmux, direnv, fastfetch, btop) lives in 55-shell.sh.
+# Git/GitHub CLI/delta/Git LFS live in 45-git.sh, shell tooling in 55-shell.sh.
 #
-# This module's job is purely: install the language toolchains and let users
-# opt into per-tool versions.
+# Everything is installed once, by root, into directories that every user can
+# read. The admin user adds personal tools without sudo:
+#   npm install -g   -> ~/.local (set in ~/.npmrc)
+#   fnm install      -> ~/.local/share/fnm (set in /etc/profile.d/fnm.sh)
+#   uv tool install  -> ~/.local
 set -Eeuo pipefail
+
+FNM_ROOT=/opt/fnm
 
 mod_50_dev_description()
 {
@@ -20,102 +23,76 @@ mod_50_dev_dependencies()
 {
   echo "30-security"
 }
+mod_50_dev_config_keys()
+{
+  echo "ADMIN_USER AGENT_USER ENABLE_T3CODE NODE_VERSION PYTHON_VERSION DOTNET_CHANNEL"
+}
+
+_node_major()
+{
+  node -v 2>/dev/null | cut -d. -f1 | tr -d v
+}
+
+_dotnet_sdk_installed()
+{
+  dotnet --list-sdks 2>/dev/null | grep -E "^${DOTNET_CHANNEL//./\\.}\." >/dev/null
+}
 
 mod_50_dev_check()
 {
-  local node_major="${NODE_VERSION:-26}"
-  command -v git >/dev/null || return 1 # 45-git should have installed it
-  command -v node >/dev/null || return 1
-  [[ "$(node -v 2>/dev/null | cut -d. -f1 | tr -d v)" == "$node_major" ]] || return 1
-  return 0
-}
-_install_gh_binary()
-{
-  # _install_gh_binary REPO ASSET DEST
-  local repo="$1" asset="$2" dest="$3"
-  local tmp url
-  url="https://github.com/${repo}/releases/latest/download/${asset}"
-  bootstrap_action_confirm "download ${asset} to ${dest}" 0 || return 1
-  tmp="$(mktemp -d)"
-  if ((BOOTSTRAP_DRY_RUN)); then
-    log_info "would download $url -> $dest"
-    rm -rf "$tmp"
-    return 0
+  local cmd
+  [[ "$(_node_major)" == "$NODE_VERSION" ]] || return 1
+  for cmd in npm npx fnm bun uv uvx pipx ruff black "python$PYTHON_VERSION"; do
+    command -v "$cmd" >/dev/null || return 1
+  done
+  _dotnet_sdk_installed || return 1
+  if bootstrap_config_bool ENABLE_T3CODE; then
+    _t3code_running
   fi
-  if ! curl --fail --location --silent --show-error \
-    --connect-timeout 15 --max-time 600 \
-    -o "${tmp}/artifact" -- "$url"; then
-    rm -rf "$tmp"
-    log_error "download failed: $url"
-    return 1
-  fi
-  install -m 0755 "${tmp}/artifact" "$dest"
-  rm -rf "$tmp"
 }
 
 _install_node_with_fnm()
 {
-  local node_major="$1"
-  local fnm_dir=/opt/fnm
+  local node_major="$1" command_name
 
   ensure_packages libatomic1 unzip
-  ensure_directory "$fnm_dir" 0755 root:root
-  if [[ ! -x "$fnm_dir/fnm" ]]; then
+  ensure_directory "$FNM_ROOT" 0755 root:root
+  if [[ -L /usr/local/bin/fnm || ! -x /usr/local/bin/fnm ]]; then
     log_info "installing fnm"
-    bootstrap_action_confirm "install fnm" 0 || return 1
+    bootstrap_action_confirm "install fnm" 1
     ((BOOTSTRAP_ACTION_SKIPPED)) && return 0
-    if ((!BOOTSTRAP_DRY_RUN)) &&
-      ! curl --fail --location --silent --show-error \
-        --connect-timeout 15 --max-time 300 \
-        https://fnm.vercel.app/install |
-      bash -s -- --install-dir "$fnm_dir" --skip-shell; then
-      log_error "fnm install failed"
-      return 1
-    fi
+    net_install_release fnm fnm
   fi
 
-  ensure_symlink /usr/local/bin/fnm "$fnm_dir/fnm"
-  local fnm_profile=$'export FNM_DIR=/opt/fnm\neval "$(/usr/local/bin/fnm env --use-on-cd --shell bash)"\n'
-  ensure_file /etc/profile.d/fnm.sh "$fnm_profile" 0644 root:root
+  # root manages the shared versions in /opt/fnm. Other users get their own
+  # directory and fall back to /usr/local/bin/node.
+  ensure_file /etc/profile.d/fnm.sh \
+    '# Managed by bootstrapd.
+if [ -n "${BASH_VERSION:-}" ] && [ -x /usr/local/bin/fnm ]; then
+  if [ -w /opt/fnm ]; then
+    export FNM_DIR=/opt/fnm
+  else
+    export FNM_DIR="$HOME/.local/share/fnm"
+  fi
+  eval "$(/usr/local/bin/fnm env --use-on-cd --shell bash 2>/dev/null)"
+fi
+' 0644 root:root
   if ((BOOTSTRAP_DRY_RUN)); then
+    log_info "would install Node.js ${node_major} with fnm"
     return 0
   fi
 
-  export FNM_DIR="$fnm_dir"
-  export PATH="/usr/local/bin:$PATH"
-  eval "$(fnm env --shell bash)"
-  local installed_pattern="${fnm_dir}/node-versions/v${node_major}*/installation/bin/node"
-  if ! compgen -G "$installed_pattern" >/dev/null; then
-    fnm install "$node_major" --use || {
-      log_error "Node.js ${node_major} install failed"
-      return 1
-    }
-  else
-    fnm use "$node_major" >/dev/null || {
-      log_error "Node.js ${node_major} activation failed"
-      return 1
-    }
-  fi
-  fnm default "$node_major" >/dev/null || {
-    log_error "could not set Node.js ${node_major} as default"
-    return 1
-  }
-  eval "$(fnm env --shell bash)"
-
-  local command_name
+  FNM_DIR="$FNM_ROOT" /usr/local/bin/fnm install "$node_major"
+  FNM_DIR="$FNM_ROOT" /usr/local/bin/fnm default "$node_major"
   for command_name in node npm npx; do
     ensure_symlink "/usr/local/bin/${command_name}" \
-      "${fnm_dir}/aliases/default/installation/bin/${command_name}"
+      "$FNM_ROOT/aliases/default/bin/${command_name}"
   done
-  [[ "$(node -v 2>/dev/null | cut -d. -f1 | tr -d v)" == "$node_major" ]] || {
-    log_error "Node.js ${node_major} is not active"
-    return 1
-  }
 }
 
 _install_microsoft_repo()
 {
-  local distro version repo_url tmp
+  local distro version repo_url tmp rc=0
   distro="$(bootstrap_system_distro)"
   version="$(bootstrap_system_version)"
   case "$distro" in
@@ -131,111 +108,209 @@ _install_microsoft_repo()
     return 0
   fi
   log_info "installing Microsoft package repository for ${distro} ${version}"
-  bootstrap_action_confirm "install Microsoft package repository" 1 || return 1
+  bootstrap_action_confirm "install Microsoft package repository" 1
   ((BOOTSTRAP_ACTION_SKIPPED)) && return 0
   if ((BOOTSTRAP_DRY_RUN)); then
     return 0
   fi
 
+  ensure_microsoft_pin
   tmp="$(mktemp --suffix=.deb)"
-  if ! net_download "$repo_url" "$tmp"; then
-    rm -f -- "$tmp"
-    return 1
-  fi
-  if ! dpkg --install "$tmp"; then
-    rm -f -- "$tmp"
+  net_download "$repo_url" "$tmp" && dpkg --install "$tmp" || rc=$?
+  rm -f -- "$tmp"
+  if ((rc != 0)); then
     log_error "Microsoft package repository installation failed"
     return 1
   fi
-  rm -f -- "$tmp"
+  register_rollback packages-microsoft-prod "dpkg --purge packages-microsoft-prod"
   pkg_update_index
+}
+
+_install_python_tools()
+{
+  ensure_packages python3 python3-venv python3-pip python3-dev pipx black
+
+  local arch member
+  arch="$(uname -m)"
+  member="uv-${arch}-unknown-linux-gnu"
+  if ! command -v uv >/dev/null 2>&1 || ! command -v uvx >/dev/null 2>&1; then
+    log_info "installing uv"
+    bootstrap_action_confirm "install uv" 1
+    ((BOOTSTRAP_ACTION_SKIPPED)) && return 0
+    net_install_release uv "$member/uv" "$member/uvx"
+  fi
+
+  if ! command -v "python$PYTHON_VERSION" >/dev/null 2>&1; then
+    log_info "installing Python $PYTHON_VERSION next to the system Python"
+    bootstrap_action_confirm "install Python $PYTHON_VERSION with uv" 0
+    if ((!BOOTSTRAP_DRY_RUN)); then
+      UV_PYTHON_INSTALL_DIR=/opt/uv/python UV_PYTHON_BIN_DIR=/usr/local/bin \
+        uv python install "$PYTHON_VERSION"
+    fi
+  fi
+
+  # No supported distro packages ruff.
+  if ! command -v ruff >/dev/null 2>&1; then
+    log_info "installing ruff"
+    bootstrap_action_confirm "install ruff from PyPI" 0
+    if ((!BOOTSTRAP_DRY_RUN)); then
+      UV_TOOL_DIR=/opt/uv/tools UV_TOOL_BIN_DIR=/usr/local/bin \
+        uv tool install --python /usr/bin/python3 ruff
+    fi
+  fi
+}
+
+_install_dotnet()
+{
+  _dotnet_sdk_installed && return 0
+  local package="dotnet-sdk-${DOTNET_CHANNEL}"
+  log_info "installing .NET SDK ${DOTNET_CHANNEL}"
+  # Ubuntu ships its own .NET packages, which conflict with Microsoft's.
+  if ! pkg_available "$package"; then
+    _install_microsoft_repo
+  fi
+  if ((!BOOTSTRAP_DRY_RUN)) && ! pkg_available "$package"; then
+    log_error "$package is not available for this release and architecture; check DOTNET_CHANNEL"
+    return 1
+  fi
+  ensure_package "$package"
+}
+
+# npm's default global directory belongs to root. Point the admin's npm at
+# ~/.local instead, unless they already chose a prefix.
+_configure_admin_npm()
+{
+  user_exists "$ADMIN_USER" || return 0
+  local home dir
+  home="$(user_home "$ADMIN_USER")"
+  # Debian's ~/.profile adds ~/.local/bin to PATH only if it exists at login.
+  for dir in "$home/.local" "$home/.local/bin"; do
+    fs_dir_exists "$dir" || ensure_directory "$dir" 0755 "$ADMIN_USER:$ADMIN_USER"
+  done
+  if [[ -f "$home/.npmrc" ]] && ! grep -q '^# BEGIN bootstrapd$' "$home/.npmrc" &&
+    grep -qE '^[[:space:]]*prefix[[:space:]]*=' "$home/.npmrc"; then
+    return 0
+  fi
+  ensure_block "$home/.npmrc" bootstrapd 'prefix=${HOME}/.local' "$ADMIN_USER:$ADMIN_USER"
+}
+
+_t3code_running()
+{
+  user_run "$AGENT_USER" systemctl --user is-active --quiet t3code.service
+}
+
+_t3code_port()
+{
+  local port
+  port="$(user_run "$AGENT_USER" sh -c 'sed -n "s/^T3CODE_PORT=//p" "$HOME/.t3/service.env"' 2>/dev/null | tail -n 1)" || true
+  [[ "$port" =~ ^[0-9]+$ ]] || port=3773
+  echo "$port"
+}
+
+# Settings that T3 Code reads at start. agent can replace anything in its home
+# with a symlink, so root must not write there: agent writes the file itself.
+_configure_t3code()
+{
+  local port=3773
+  while net_port_listening "$port"; do
+    port=$((port + 1))
+  done
+  # agent has no login shell, but T3 Code needs one for terminals and PATH.
+  user_run "$AGENT_USER" sh -euc '
+    umask 077
+    mkdir -p "$HOME/.t3"
+    cd "$HOME/.t3"
+    touch service.env
+    grep -q "^SHELL=" service.env || echo "SHELL=/bin/bash" >>service.env
+    grep -q "^T3CODE_PORT=" service.env || [ "$1" = 3773 ] || echo "T3CODE_PORT=$1" >>service.env
+  ' sh "$port"
+}
+
+# T3 Code installs, updates, and runs entirely as agent. Its coding agents get
+# the rights of that account, so it must never run as root or as the admin, who
+# has passwordless sudo.
+_install_t3code()
+{
+  bootstrap_config_bool ENABLE_T3CODE || return 0
+  _t3code_running && return 0
+  local home uid i t3
+  home="$(user_home "$AGENT_USER")"
+  t3="$home/.local/bin/t3"
+  log_info "installing T3 Code for $AGENT_USER"
+  ensure_package dbus-user-session
+  ensure_linger "$AGENT_USER"
+  bootstrap_action_confirm "install T3 Code with the vendor's installer (unpinned), as $AGENT_USER" 1
+  ((BOOTSTRAP_DRY_RUN || BOOTSTRAP_ACTION_SKIPPED)) && return 0
+
+  uid="$(id -u "$AGENT_USER")"
+  for ((i = 0; i < 30; i++)); do
+    [[ -S "/run/user/$uid/systemd/private" ]] && break
+    sleep 1
+  done
+  # Not started yet if the package came after the user's systemd.
+  user_run "$AGENT_USER" systemctl --user start dbus.socket
+
+  register_rollback "$AGENT_USER" "test ! -x $t3 || sudo -n -H -u $AGENT_USER env -C / XDG_RUNTIME_DIR=/run/user/$uid $t3 uninstall --yes </dev/null"
+  if [[ ! -x "$t3" ]]; then
+    net_run_installer_as "$AGENT_USER" https://t3.codes/install.sh
+  fi
+  _configure_t3code
+  user_run "$AGENT_USER" "$t3" service install </dev/null
+  log_step "T3 Code runs as $AGENT_USER; to connect your devices: sudo -u $AGENT_USER -H env -C $home $t3 up"
 }
 
 mod_50_dev_install()
 {
-  # ---------- Node.js (fnm) ----------
-  local node_major="${NODE_VERSION:-26}"
-  if ! command -v node >/dev/null 2>&1 ||
-    [[ "$(node -v 2>/dev/null | cut -d. -f1 | tr -d v)" != "$node_major" ]]; then
-    log_info "installing Node.js ${node_major}.x via fnm"
-    _install_node_with_fnm "$node_major" || return 1
+  if [[ "$(_node_major)" != "$NODE_VERSION" ]] || ! command -v npm >/dev/null 2>&1; then
+    log_info "installing Node.js ${NODE_VERSION}.x"
+    _install_node_with_fnm "$NODE_VERSION"
   fi
-
-  # ---------- Bun ----------
   if ! command -v bun >/dev/null 2>&1; then
     log_info "installing Bun"
-    bootstrap_action_confirm "install Bun" 0 || return 1
-    if ((!BOOTSTRAP_DRY_RUN)); then
-      if command -v npm >/dev/null; then
-        npm install -g bun 2>/dev/null || {
-          log_error "bun npm install failed"
-          return 1
-        }
-      else
-        local arch
-        arch="$(uname -m)"
-        case "$arch" in
-          x86_64) arch=x64 ;;
-          aarch64) arch=aarch64 ;;
-        esac
-        _install_gh_binary "oven-sh/bun" "bun-linux-${arch}.zip" /tmp/bun.zip
-        mkdir -p /usr/local/bun
-        unzip -o -q /tmp/bun.zip -d /usr/local/bun
-        ln -sf /usr/local/bun/bun /usr/local/bin/bun
-        rm -f /tmp/bun.zip
-      fi
-    fi
+    npm_install_global bun
   fi
-
-  # ---------- Python (system) + uv + pipx + ruff + black ----------
-  ensure_packages python3 python3-venv python3-pip python3-dev
-  ensure_packages pipx ruff black
-
-  if ! command -v uv >/dev/null 2>&1; then
-    log_info "installing uv"
-    bootstrap_action_confirm "install uv" 0 || return 1
-    if ((!BOOTSTRAP_DRY_RUN)); then
-      if ! curl --fail --location --silent --show-error \
-        --connect-timeout 15 --max-time 300 \
-        https://astral.sh/uv/install.sh | env INSTALLER_NO_MODIFY_PATH=1 sh; then
-        log_error "uv install failed"
-        return 1
-      fi
-      if [[ -f "$HOME/.local/bin/uv" ]]; then
-        install -m 0755 "$HOME/.local/bin/uv" /usr/local/bin/uv
-      elif [[ -f /root/.local/bin/uv ]]; then
-        install -m 0755 /root/.local/bin/uv /usr/local/bin/uv
-      fi
-    fi
-  fi
-
-  # ---------- .NET SDK ----------
-  local channel="${DOTNET_CHANNEL:-10.0}"
-  if ! command -v dotnet >/dev/null 2>&1; then
-    log_info "installing .NET SDK ${channel}"
-    _install_microsoft_repo || return 1
-    ensure_package "dotnet-sdk-${channel}"
-  fi
-
+  _configure_admin_npm
+  _install_python_tools
+  _install_dotnet
+  _install_t3code
 }
 
 mod_50_dev_validate()
 {
-  command -v node >/dev/null || {
-    log_error "node missing"
-    return 1
+  local rc=0 cmd
+  [[ "$(_node_major)" == "$NODE_VERSION" ]] || {
+    log_error "Node.js $NODE_VERSION is not active (found: $(_node_major))"
+    rc=1
   }
-  command -v python3 >/dev/null || {
-    log_error "python3 missing"
-    return 1
-  }
-  command -v dotnet >/dev/null || log_warn "dotnet not installed"
-  command -v bun >/dev/null || log_warn "bun not installed"
-  command -v uv >/dev/null || log_warn "uv not installed"
-  return 0
+  # Running them as the admin also proves that the files are readable.
+  for cmd in node npm bun uv ruff black "python$PYTHON_VERSION" dotnet; do
+    user_run "$ADMIN_USER" "$cmd" --version >/dev/null 2>&1 || {
+      log_error "$ADMIN_USER cannot run $cmd"
+      rc=1
+    }
+  done
+  if bootstrap_config_bool ENABLE_T3CODE && ! _t3code_answers; then
+    log_error "T3 Code does not answer on port $(_t3code_port); see $(user_home "$AGENT_USER")/.t3/userdata/logs/boot-service.log"
+    rc=1
+  fi
+  return "$rc"
+}
+
+_t3code_answers()
+{
+  local i
+  for ((i = 0; i < 30; i++)); do
+    if _t3code_running && net_port_listening "$(_t3code_port)"; then
+      return 0
+    fi
+    sleep 1
+  done
+  return 1
 }
 
 mod_50_dev_rollback()
 {
+  # Links, config files, and T3 Code are in the rollback registry. Installed
+  # runtimes in /opt/fnm, /opt/uv, packages, and T3 Code's projects stay.
   :
 }

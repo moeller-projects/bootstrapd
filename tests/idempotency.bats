@@ -2,36 +2,10 @@
 # tests/idempotency.bats — proves that running helpers twice yields the same
 # filesystem and that "second run == noop" semantics hold.
 
-setup() {
-  TEST_TMPDIR="$(mktemp -d)"
-  export BOOTSTRAP_ROOT="$TEST_TMPDIR"
-  export BOOTSTRAP_STATE="$TEST_TMPDIR/state"
-  mkdir -p "$BOOTSTRAP_STATE"
-  export BOOTSTRAP_LIB="$BATS_TEST_DIRNAME/../lib"
+load test_helper
 
-  . "$BOOTSTRAP_LIB/system.sh"
-  . "$BOOTSTRAP_LIB/log.sh"
-  . "$BOOTSTRAP_LIB/fs.sh"
-  . "$BOOTSTRAP_LIB/network.sh"
-  . "$BOOTSTRAP_LIB/packages.sh"
-  . "$BOOTSTRAP_LIB/users.sh"
-  . "$BOOTSTRAP_LIB/services.sh"
-  . "$BOOTSTRAP_LIB/templates.sh"
-  . "$BOOTSTRAP_LIB/rollback.sh"
-  . "$BOOTSTRAP_LIB/ensure.sh"
-
-  BOOTSTRAP_DRY_RUN=0
-  BOOTSTRAP_VERBOSE=0
-  BOOTSTRAP_DEBUG=0
-}
-
-teardown() {
-  rm -rf "$TEST_TMPDIR"
-}
-
-snapshot_tree() {
-  ( cd "$TEST_TMPDIR" && find . -type f -not -path './state/backups/*' | sort | xargs -I{} sha256sum "{}" 2>/dev/null ) || true
-}
+setup() { setup_sandbox; }
+teardown() { teardown_sandbox; }
 
 @test "ensure_file: 100 runs, one canonical content, no churn" {
   ensure_file "$TEST_TMPDIR/c" "stable" 0644

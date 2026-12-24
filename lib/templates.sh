@@ -70,16 +70,11 @@ tpl_render_file()
     log_info "would render $src -> $dest (mode $mode)"
     return 0
   fi
-  if [[ -e "$dest" || -L "$dest" ]]; then
-    fs_backup_file "$dest" >/dev/null || true
-    register_rollback "$dest" "fs_restore_backup <backup> $dest"
-  else
-    register_rollback "$dest" "rm -f -- $dest"
-  fi
+  fs_track "$dest" || return 1
   local dir tmp
   dir="$(dirname -- "$dest")"
   fs_mkdir_p "$dir"
-  tmp="$(mktemp "$dir/.bootstrapx.XXXXXX")"
+  tmp="$(mktemp "$dir/.bootstrapd.XXXXXX")"
   printf '%s' "$rendered" >"$tmp"
   chmod "$mode" "$tmp"
   mv -f -- "$tmp" "$dest"

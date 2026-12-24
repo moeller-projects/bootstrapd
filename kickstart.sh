@@ -1,34 +1,57 @@
 #!/usr/bin/env bash
+# kickstart.sh — first run on a fresh server:
+#   curl -fsSL https://raw.githubusercontent.com/moeller-projects/bootstrapd/main/kickstart.sh | bash
 set -Eeuo pipefail
 
 repo_url="https://github.com/moeller-projects/bootstrapd.git"
 dest_dir="/opt/bootstrapd"
 
-if [[ ${EUID:-$(id -u)} -ne 0 ]]; then
-  printf 'kickstart.sh: run as root\n' >&2
+fail()
+{
+  printf 'kickstart.sh: %s\n' "$*" >&2
   exit 1
-fi
+}
 
-if ! command -v git >/dev/null 2>&1; then
-  apt-get update
-  apt-get install -y git
-fi
+# Everything is in a function that is called on the last line, so a download
+# that breaks off halfway runs nothing.
+main()
+{
+  [[ ${EUID:-$(id -u)} -eq 0 ]] || fail "run as root"
 
-if [[ -d "$dest_dir/.git" ]]; then
-  git -C "$dest_dir" pull --ff-only
-else
-  if [[ -e "$dest_dir" ]]; then
-    printf 'kickstart.sh: %s exists and is not a git checkout\n' "$dest_dir" >&2
-    exit 1
+  if ! command -v git >/dev/null 2>&1; then
+    apt-get update
+    apt-get install -y git ca-certificates
   fi
-  git clone "$repo_url" "$dest_dir"
-fi
 
-cd "$dest_dir"
+  if [[ -d "$dest_dir/.git" ]]; then
+    git -C "$dest_dir" pull --ff-only
+  elif [[ -e "$dest_dir" ]]; then
+    fail "$dest_dir exists and is not a git checkout"
+  else
+    git clone "$repo_url" "$dest_dir"
+  fi
+  cd "$dest_dir"
 
-if [[ ! -r bootstrap.conf ]]; then
-  cp examples/bootstrap.conf.example bootstrap.conf
-  "${EDITOR:-vi}" bootstrap.conf
-fi
+  # With `curl | bash`, stdin is this script. Ask on the terminal instead.
+  local has_tty=0
+  if {
+    : </dev/tty
+  } 2>/dev/null; then
+    has_tty=1
+  fi
 
-./bootstrap.sh apply --safe
+  if [[ ! -r bootstrap.conf ]]; then
+    install -m 0600 examples/bootstrap.conf.example bootstrap.conf
+    ((has_tty)) || fail "edit $dest_dir/bootstrap.conf, then run $dest_dir/bootstrap.sh apply"
+    local editor="${EDITOR:-}"
+    if [[ -z "$editor" ]]; then
+      editor="$(command -v nano || command -v vi)" || fail "no editor found; edit $dest_dir/bootstrap.conf"
+    fi
+    $editor bootstrap.conf </dev/tty >/dev/tty
+  fi
+
+  ((has_tty)) || fail "no terminal; run $dest_dir/bootstrap.sh apply --non-interactive"
+  exec ./bootstrap.sh apply --safe </dev/tty
+}
+
+main "$@"

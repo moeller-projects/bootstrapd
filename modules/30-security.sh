@@ -1,7 +1,10 @@
 #!/usr/bin/env bash
 # modules/30-security.sh — Stage 2: SSH hardening, UFW, Fail2Ban, AppArmor, sysctl, auditd.
 # Gated by runner_safety_prerequisite(): the runner refuses to enter stage 2
-# unless state/20-users.state status=admin_validated.
+# unless the admin login is confirmed.
+#
+# Order matters: the firewall opens SSH_PORT before sshd moves there, and is
+# switched on only after sshd is known to listen.
 set -Eeuo pipefail
 
 mod_30_security_description()
@@ -16,197 +19,255 @@ mod_30_security_dependencies()
 {
   echo "20-users"
 }
+mod_30_security_config_keys()
+{
+  echo "SSH_PORT SSH_ACCESS ENABLE_FAIL2BAN ENABLE_APPARMOR ENABLE_AUTO_UPDATES ENABLE_TAILSCALE"
+}
 
-SSHD_HARDENING_LINES=(
-  "Port ${SSH_PORT:-22}"
-  "PermitRootLogin no"
-  "PasswordAuthentication no"
-  "PubkeyAuthentication yes"
-  "ChallengeResponseAuthentication no"
-  "KbdInteractiveAuthentication no"
-  "PermitEmptyPasswords no"
-  "X11Forwarding no"
-  "AllowAgentForwarding yes"
-  "AllowTcpForwarding yes"
-  "MaxAuthTries 3"
-  "LoginGraceTime 30"
-  "ClientAliveInterval 300"
-  "ClientAliveCountMax 2"
-  "UsePAM yes"
-)
+SYSCTL_FILE=/etc/sysctl.d/99-bootstrapd.conf
+FAIL2BAN_JAIL=/etc/fail2ban/jail.d/bootstrapd.conf
 
-# Curated, kernel-current sysctl set. Each line is justified by an inline comment.
-SYSCTL_LINES=(
-  "# kernel hardening: pointer and dmesg restrictions"
-  "kernel.kptr_restrict = 2"
-  "kernel.dmesg_restrict = 1"
-  "kernel.yama.ptrace_scope = 2"
-  "kernel.randomize_va_space = 2"
-  "kernel.sysrq = 0"
-  "# network: IPv4 forwarding off (server use), ignore bogus errors, ignore source-routed packets"
-  "net.ipv4.ip_forward = 0"
-  "net.ipv4.conf.all.rp_filter = 1"
-  "net.ipv4.conf.default.rp_filter = 1"
-  "net.ipv4.conf.all.accept_source_route = 0"
-  "net.ipv4.conf.default.accept_source_route = 0"
-  "net.ipv4.conf.all.accept_redirects = 0"
-  "net.ipv4.conf.default.accept_redirects = 0"
-  "net.ipv4.conf.all.secure_redirects = 0"
-  "net.ipv4.conf.default.secure_redirects = 0"
-  "net.ipv4.conf.all.send_redirects = 0"
-  "net.ipv4.conf.default.send_redirects = 0"
-  "net.ipv4.conf.all.log_martians = 1"
-  "net.ipv4.icmp_echo_ignore_broadcasts = 1"
-  "net.ipv4.icmp_ignore_bogus_error_responses = 1"
-  "net.ipv4.tcp_syncookies = 1"
-  "# network: IPv6 hardening (modern kernel defaults that still apply)"
-  "net.ipv6.conf.all.accept_source_route = 0"
-  "net.ipv6.conf.default.accept_source_route = 0"
-  "net.ipv6.conf.all.accept_redirects = 0"
-  "net.ipv6.conf.default.accept_redirects = 0"
-  "# fs: protect hard and soft link handling"
-  "fs.protected_hardlinks = 1"
-  "fs.protected_symlinks = 1"
-)
+_sshd_dropin()
+{
+  cat <<EOS
+# Managed by bootstrapd. sshd uses the first value it reads, and this file
+# sorts first. To change the port, set SSH_PORT in bootstrap.conf.
+Port $SSH_PORT
+PermitRootLogin no
+PasswordAuthentication no
+PubkeyAuthentication yes
+KbdInteractiveAuthentication no
+PermitEmptyPasswords no
+X11Forwarding no
+AllowAgentForwarding yes
+AllowTcpForwarding yes
+MaxAuthTries 3
+LoginGraceTime 30
+ClientAliveInterval 300
+ClientAliveCountMax 2
+UsePAM yes
+EOS
+}
+
+_sysctl_conf()
+{
+  cat <<'EOS'
+# Managed by bootstrapd.
+# kernel: hide pointers and dmesg, restrict ptrace, no magic SysRq
+kernel.kptr_restrict = 2
+kernel.dmesg_restrict = 1
+kernel.yama.ptrace_scope = 2
+kernel.randomize_va_space = 2
+kernel.sysrq = 0
+# IPv4: no forwarding (server use), no redirects or source routing
+net.ipv4.ip_forward = 0
+net.ipv4.conf.all.rp_filter = 1
+net.ipv4.conf.default.rp_filter = 1
+net.ipv4.conf.all.accept_source_route = 0
+net.ipv4.conf.default.accept_source_route = 0
+net.ipv4.conf.all.accept_redirects = 0
+net.ipv4.conf.default.accept_redirects = 0
+net.ipv4.conf.all.secure_redirects = 0
+net.ipv4.conf.default.secure_redirects = 0
+net.ipv4.conf.all.send_redirects = 0
+net.ipv4.conf.default.send_redirects = 0
+net.ipv4.conf.all.log_martians = 1
+net.ipv4.icmp_echo_ignore_broadcasts = 1
+net.ipv4.icmp_ignore_bogus_error_responses = 1
+net.ipv4.tcp_syncookies = 1
+# IPv6: no redirects or source routing
+net.ipv6.conf.all.accept_source_route = 0
+net.ipv6.conf.default.accept_source_route = 0
+net.ipv6.conf.all.accept_redirects = 0
+net.ipv6.conf.default.accept_redirects = 0
+# fs: protect hard and soft link handling
+fs.protected_hardlinks = 1
+fs.protected_symlinks = 1
+EOS
+}
+
+# Debian 12+ has no /var/log/auth.log: sshd logs to the journal only.
+_fail2ban_jail()
+{
+  local ignore="127.0.0.1/8 ::1"
+  if bootstrap_config_bool ENABLE_TAILSCALE; then
+    # Tailscale's address range. It cannot arrive from the internet.
+    ignore+=" 100.64.0.0/10 fd7a:115c:a1e0::/48"
+  fi
+  cat <<EOS
+# Managed by bootstrapd.
+[sshd]
+enabled = true
+backend = systemd
+port = $SSH_PORT
+ignoreip = $ignore
+maxretry = 5
+findtime = 600
+bantime = 3600
+EOS
+}
+
+_fail2ban_ok()
+{
+  fail2ban-client status sshd >/dev/null 2>&1
+}
 
 mod_30_security_check()
 {
-  local f="/etc/ssh/sshd_config"
-  [[ -f "$f" ]] || return 1
-  grep -q '^PermitRootLogin no$' "$f" || return 1
-  grep -q '^PasswordAuthentication no$' "$f" || return 1
-  [[ -f /etc/sysctl.d/99-bootstrapx.conf ]] || return 1
-  return 0
+  sshd_hardened || return 1
+  ufw_active || return 1
+  [[ "$(cat "$SYSCTL_FILE" 2>/dev/null)" == "$(_sysctl_conf)" ]] || return 1
+  if bootstrap_config_bool ENABLE_FAIL2BAN; then
+    _fail2ban_ok || return 1
+  fi
+  if bootstrap_config_bool ENABLE_APPARMOR; then
+    aa-enabled --quiet || return 1
+  fi
 }
 
 mod_30_security_install()
 {
-  log_info "stage 2: hardening SSH"
-  # Backup and patch sshd_config.
-  local cfg="/etc/ssh/sshd_config"
-  for line in "${SSHD_HARDENING_LINES[@]}"; do
-    ensure_line "$cfg" "$line"
-  done
-  # Validate before any restart.
-  sshd_validate
-  ensure_service_sshd_reload
-
-  log_info "stage 2: configuring firewall (UFW)"
-  ensure_package ufw
-  # Default policies.
-  ensure_line /etc/default/ufw "IPT_DEFAULT_POLICY=\"DROP\""
-  ensure_line /etc/ufw/ufw.conf "DEFAULT_INPUT_POLICY=\"DROP\""
-  ensure_line /etc/ufw/ufw.conf "DEFAULT_OUTPUT_POLICY=\"ACCEPT\""
-  ensure_line /etc/ufw/ufw.conf "DEFAULT_FORWARD_POLICY=\"DROP\""
-  # Allow SSH on configured port.
-  local port="${SSH_PORT:-22}"
-  if ufw status 2>/dev/null | grep -qE "^\s*${port}/tcp"; then
-    log_debug "ufw already allows ${port}/tcp"
-  else
-    log_info "ufw: allowing ${port}/tcp"
-    bootstrap_action_confirm "allow SSH port ${port}/tcp in UFW" 0 || return 1
-    if ((!BOOTSTRAP_DRY_RUN)); then
-      ufw allow "${port}/tcp"
-    fi
-  fi
-  ensure_service_enabled ufw
-  if ((!BOOTSTRAP_DRY_RUN)); then
-    bootstrap_action_confirm "enable UFW firewall" 0 || return 1
-    yes | ufw enable >/dev/null 2>&1 || ufw --force enable
-  fi
-
+  _configure_firewall_and_ssh
   if bootstrap_config_bool ENABLE_FAIL2BAN; then
-    log_info "stage 2: configuring Fail2Ban"
-    ensure_package fail2ban
-    ensure_directory /etc/fail2ban/jail.d 0755 root:root
-    ensure_file /etc/fail2ban/jail.d/bootstrapx.conf \
-      $'[sshd]
-enabled = true
-port = '"${port}"$'
-filter = sshd
-logpath = /var/log/auth.log
-maxretry = 5
-findtime = 600
-bantime = 3600
-'
-    ensure_service_enabled fail2ban
-    ensure_service_running fail2ban
+    _configure_fail2ban
   fi
-
   if bootstrap_config_bool ENABLE_APPARMOR; then
-    log_info "stage 2: enabling AppArmor"
-    ensure_package apparmor apparmor-utils
-    ensure_service_enabled apparmor
-    ensure_service_running apparmor
-    if [[ -d /etc/apparmor.d ]]; then
-      ensure_line /etc/apparmor.d/boot_profile "boot_profile=attach"
-    fi
+    _configure_apparmor
   fi
+  _configure_sysctl
 
-  log_info "stage 2: applying sysctl hardening"
-  for line in "${SYSCTL_LINES[@]}"; do
-    [[ "$line" =~ ^# ]] && continue
-    ensure_line /etc/sysctl.d/99-bootstrapx.conf "$line"
-  done
-  if ((!BOOTSTRAP_DRY_RUN)); then
-    bootstrap_action_confirm "reload sysctl configuration" 0 || return 1
-    sysctl --system || return 1
-  fi
-
-  log_info "stage 2: auditd + needrestart"
-  ensure_package auditd needrestart
+  log_info "configuring auditd and needrestart"
+  ensure_packages auditd needrestart
   ensure_service_enabled auditd
   ensure_service_running auditd
-
   if bootstrap_config_bool ENABLE_AUTO_UPDATES; then
-    log_info "stage 2: unattended-upgrades (security only)"
-    ensure_package unattended-upgrades apt-listchanges
-    if [[ ! -f /etc/apt/apt.conf.d/50unattended-upgrades ]]; then
-      ensure_file /etc/apt/apt.conf.d/50unattended-upgrades \
-        $'Unattended-Upgrade::Allowed-Origins {
-    "${distro_id}:${distro_codename}-security";
-};
-Unattended-Upgrade::AutoFixInterruptedDpkg "true";
-Unattended-Upgrade::MinimalSteps "true";
-Unattended-Upgrade::Remove-Unused-Kernel-Packages "true";
-Unattended-Upgrade::Remove-New-Unused-Dependencies "true";
-Unattended-Upgrade::Remove-Unused-Dependencies "true";
-Unattended-Upgrade::Automatic-Reboot "false";
-'
+    ensure_packages apt-listchanges
+  fi
+}
+
+_configure_firewall_and_ssh()
+{
+  local old_port
+  ensure_package ufw
+  # Lines that versions before 0.3 wrote to the wrong files.
+  ensure_line_absent /etc/default/ufw 'IPT_DEFAULT_POLICY="DROP"'
+  ensure_line_absent /etc/ufw/ufw.conf 'DEFAULT_INPUT_POLICY="DROP"'
+  ensure_line_absent /etc/ufw/ufw.conf 'DEFAULT_OUTPUT_POLICY="ACCEPT"'
+  ensure_line_absent /etc/ufw/ufw.conf 'DEFAULT_FORWARD_POLICY="DROP"'
+  if fs_file_exists /etc/default/ufw; then
+    ensure_permission /etc/default/ufw 0644 root:root
+    ensure_permission /etc/ufw/ufw.conf 0644 root:root
+    ensure_environment_variable DEFAULT_INPUT_POLICY '"DROP"' /etc/default/ufw
+    ensure_environment_variable DEFAULT_OUTPUT_POLICY '"ACCEPT"' /etc/default/ufw
+    ensure_environment_variable DEFAULT_FORWARD_POLICY '"DROP"' /etc/default/ufw
+  fi
+  old_port="$(sshd_effective_config root | awk '$1 == "port" {print $2; exit}' || true)"
+  # Only opens. 28-tailscale closes the public side, once that is safe.
+  ensure_ssh_open "$old_port"
+
+  log_info "hardening SSH"
+  ENSURE_CHANGED=0
+  sshd_harden "$(_sshd_dropin)"$'\n'
+  if ((ENSURE_CHANGED)) || ! net_port_listening "$SSH_PORT"; then
+    ensure_service_sshd_reload
+  fi
+  sshd_wait_listening "$SSH_PORT"
+
+  ensure_service_enabled ufw
+  if ! ufw_active; then
+    log_info "enabling UFW"
+    bootstrap_action_confirm "enable the UFW firewall" 1
+    if ((!BOOTSTRAP_ACTION_SKIPPED && !BOOTSTRAP_DRY_RUN)); then
+      register_rollback ufw "ufw disable"
+      ufw --force enable >/dev/null
     fi
-    ensure_service_enabled unattended-upgrades
+  fi
+  if [[ -n "$old_port" && "$old_port" != "$SSH_PORT" ]]; then
+    ensure_ufw_rule_absent "allow ${old_port}/tcp"
+    ensure_ufw_rule_absent "$(_ssh_private_rule "$old_port")"
+  fi
+}
+
+_configure_fail2ban()
+{
+  log_info "configuring Fail2Ban"
+  # python3-systemd reads the journal; Fail2Ban only recommends it.
+  ensure_packages fail2ban python3-systemd nftables
+  ENSURE_CHANGED=0
+  ensure_renamed /etc/fail2ban/jail.d/bootstrapx.conf "$FAIL2BAN_JAIL"
+  ensure_file "$FAIL2BAN_JAIL" "$(_fail2ban_jail)"$'\n'
+  ensure_service_enabled fail2ban
+  if ((ENSURE_CHANGED)) || ! svc_active fail2ban; then
+    ensure_service_restarted fail2ban
+  fi
+}
+
+_configure_apparmor()
+{
+  log_info "enabling AppArmor"
+  ensure_packages apparmor apparmor-utils
+  # Versions before 0.3 wrote a file here that is not a valid profile.
+  if [[ "$(cat /etc/apparmor.d/boot_profile 2>/dev/null)" == "boot_profile=attach" ]]; then
+    ensure_file_absent /etc/apparmor.d/boot_profile
+  fi
+  ensure_service_enabled apparmor
+  ensure_service_running apparmor
+}
+
+_configure_sysctl()
+{
+  log_info "applying sysctl hardening"
+  ensure_renamed /etc/sysctl.d/99-bootstrapx.conf "$SYSCTL_FILE"
+  local key value current
+  while read -r key _ value; do
+    current="$(sysctl -n "$key" 2>/dev/null)" || continue
+    if [[ "$current" != "$value" ]]; then
+      register_rollback "$key" "sysctl -qw $key=$current"
+    fi
+  done < <(_sysctl_conf | grep -v '^#')
+  ensure_file "$SYSCTL_FILE" "$(_sysctl_conf)"$'\n'
+  if ((!BOOTSTRAP_DRY_RUN && !BOOTSTRAP_ACTION_SKIPPED)); then
+    # -e: a kernel without IPv6 lacks some of these keys.
+    sysctl -q -e -p "$SYSCTL_FILE"
   fi
 }
 
 mod_30_security_validate()
 {
-  sshd_validate || return 1
-  local cfg="/etc/ssh/sshd_config"
-  grep -q '^PermitRootLogin no$' "$cfg" || {
-    log_error "PermitRootLogin no not applied"
-    return 1
+  local rc=0 i
+  sshd_validate || rc=1
+  if ! sshd_hardened; then
+    log_error "sshd does not apply the hardened settings; another file overrides them. Compare: sudo sshd -T"
+    rc=1
+  fi
+  ufw_active || {
+    log_error "ufw is not active"
+    rc=1
   }
-  grep -q '^PasswordAuthentication no$' "$cfg" || {
-    log_error "PasswordAuthentication no not applied"
-    return 1
+  if bootstrap_config_bool ENABLE_FAIL2BAN; then
+    for ((i = 0; i < 20; i++)); do
+      _fail2ban_ok && break
+      sleep 0.5
+    done
+    _fail2ban_ok || {
+      log_error "the Fail2Ban sshd jail is not running; see: sudo journalctl -u fail2ban"
+      rc=1
+    }
+  fi
+  [[ -f "$SYSCTL_FILE" ]] || {
+    log_error "missing: $SYSCTL_FILE"
+    rc=1
   }
-  svc_active ufw || log_warn "ufw not active"
-  [[ -f /etc/sysctl.d/99-bootstrapx.conf ]] || {
-    log_error "sysctl file missing"
-    return 1
-  }
-  return 0
+  return "$rc"
 }
 
 mod_30_security_rollback()
 {
-  # Restore backed-up sshd_config and validate.
-  sshd_validate || true
-  if [[ -e /etc/ssh/sshd_config ]]; then
-    local bk
-    bk="$(fs_find_latest_backup_for "/etc/ssh/sshd_config")"
-    [[ -n "$bk" ]] && fs_restore_backup "$bk" /etc/ssh/sshd_config
+  # The registry has restored the files by now; make the services use them.
+  if command -v sshd >/dev/null; then
+    sshd_reload_safely
   fi
-  sshd_validate || true
-  sshd_reload_safely || true
+  if svc_active fail2ban; then
+    svc_restart fail2ban
+  fi
 }

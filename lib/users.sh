@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # lib/users.sh — user/group helpers used by ensure_user/ensure_group and the users module.
-# Deps: log, fs.
+# Deps: log, fs, rollback, ensure, services (at call time).
 set -Eeuo pipefail
 
 # Returns the smallest free UID >= 1000 excluding nobody and sshd reserved.
@@ -15,6 +15,19 @@ user_next_uid()
 user_exists()
 {
   id -u -- "$1" >/dev/null 2>&1
+}
+# user_home NAME, user_shell NAME — empty if the user does not exist.
+user_home()
+{
+  {
+    getent passwd "$1" || true
+  } | cut -d: -f6
+}
+user_shell()
+{
+  {
+    getent passwd "$1" || true
+  } | cut -d: -f7
 }
 group_exists()
 {
@@ -38,15 +51,16 @@ user_create()
   useradd "${args[@]}" "$name"
 }
 
-user_delete()
+# user_remove_account NAME — removes the account but never its home directory.
+user_remove_account()
 {
   local name="$1"
   user_exists "$name" || return 0
   if ((BOOTSTRAP_DRY_RUN)); then
-    log_info "would userdel -r $name"
+    log_info "would userdel $name"
     return 0
   fi
-  userdel -r "$name" 2>/dev/null || true
+  userdel -- "$name"
 }
 
 group_create()
@@ -70,93 +84,229 @@ user_add_to_group()
   usermod -aG "$group" "$user"
 }
 
-# Writes /etc/sudoers.d/<user> with passwordless sudo. Validates with visudo -c.
+# user_run USER COMMAND... — runs COMMAND as USER with that user's HOME, from a
+# directory everyone can read.
+user_run()
+{
+  local user="$1" uid runtime=()
+  shift
+  # With lingering on, this lets rootless Podman reach the user's systemd.
+  uid="$(id -u "$user" 2>/dev/null)" || uid=""
+  if [[ -n "$uid" && -d "/run/user/$uid" ]]; then
+    runtime=(env "XDG_RUNTIME_DIR=/run/user/$uid")
+  fi
+  (cd / && sudo -n -H -u "$user" -- "${runtime[@]}" "$@")
+}
+
+# ensure_linger USER — lets the user's services run without an open session.
+ensure_linger()
+{
+  local user="$1"
+  if [[ "$(loginctl show-user "$user" -p Linger --value 2>/dev/null)" == "yes" ]]; then
+    return 0
+  fi
+  log_info "enabling linger for $user"
+  bootstrap_action_confirm "enable login linger for $user" 1 || return 1
+  ((BOOTSTRAP_DRY_RUN || BOOTSTRAP_ACTION_SKIPPED)) && return 0
+  register_rollback "$user" "loginctl disable-linger $user"
+  loginctl enable-linger "$user"
+}
+
+# sudoers_install_snippet USER CONTENT — installs /etc/sudoers.d/USER. The
+# content is checked with visudo first, so sudo never sees a broken file.
 sudoers_install_snippet()
 {
-  local user="$1"
-  local content="$2"
-  local path="/etc/sudoers.d/${user}"
-  if ((BOOTSTRAP_DRY_RUN)); then
-    log_info "would write $path"
-    return 0
+  local user="$1" content="$2"
+  local path="/etc/sudoers.d/${user}" tmp
+  if command -v visudo >/dev/null; then
+    tmp="$(mktemp)"
+    printf '%s\n' "$content" >"$tmp"
+    if ! visudo -c -f "$tmp" >/dev/null; then
+      rm -f -- "$tmp"
+      log_error "sudoers snippet for $user is invalid; not installing it"
+      return 1
+    fi
+    rm -f -- "$tmp"
   fi
-  bootstrap_action_confirm "write sudoers snippet: $path" 1 || return 1
-  if [[ -e "$path" || -L "$path" ]]; then
-    fs_backup_file "$path" >/dev/null || true
-    register_rollback "$path" "fs_restore_backup <backup> $path"
-  else
-    register_rollback "$path" "rm -f -- $path"
-  fi
-  fs_atomic_write "$path" "$content"
-  chmod 0440 -- "$path"
-  if ! visudo -c -f "$path" >/dev/null; then
-    log_error "sudoers snippet invalid: $path"
-    return 1
-  fi
+  ensure_file "$path" "$content"$'\n' 0440 root:root
 }
 
-sudoers_remove_snippet()
+# --- SSH keys ---
+
+# ssh_key_valid LINE — true if LINE is an authorized_keys entry sshd can use.
+ssh_key_valid()
 {
-  local user="$1"
-  local path="/etc/sudoers.d/${user}"
-  if [[ ! -e "$path" ]]; then
-    return 0
-  fi
-  rm -f -- "$path"
+  ssh-keygen -l -f /dev/stdin <<<"$1" >/dev/null 2>&1
 }
 
-# install_authorized_keys USER KEY_STRING...
-# Writes one canonical key per line, mode 0600.
+# ssh_configured_keys — SSH_PUBLIC_KEYS without blank lines and comments.
+ssh_configured_keys()
+{
+  sed -E '/^[[:space:]]*(#|$)/d; s/^[[:space:]]+//; s/[[:space:]]+$//' <<<"${SSH_PUBLIC_KEYS:-}"
+}
+
+# ssh_install_authorized_keys USER KEY...
+# Keeps the given keys in a managed block of authorized_keys. Keys outside the
+# block, such as ones added by hand, are left alone.
 ssh_install_authorized_keys()
 {
   local user="$1"
   shift
-  local home key_file ssh_dir
-  home="$(getent passwd "$user" | cut -d: -f6)"
+  local home group ssh_dir key_file
+  home="$(user_home "$user")"
+  if ((BOOTSTRAP_DRY_RUN)); then
+    log_info "would install $# SSH key(s) for $user"
+    return 0
+  fi
   if [[ -z "$home" ]]; then
     log_error "no home for user: $user"
     return 1
   fi
-  key_file="$home/.ssh/authorized_keys"
+  group="$(id -gn -- "$user")"
   ssh_dir="$home/.ssh"
-  if ((BOOTSTRAP_DRY_RUN)); then
-    log_info "would write $key_file"
-    return 0
+  key_file="$ssh_dir/authorized_keys"
+  ensure_directory "$ssh_dir" 0700 "$user:$group"
+
+  local keys other="" content
+  keys="$(printf '%s\n' "$@")"
+  if [[ -f "$key_file" ]]; then
+    other="$(awk '
+      $0 == "# BEGIN bootstrapd" {skip = 1; next}
+      $0 == "# END bootstrapd" {skip = 0; next}
+      !skip' "$key_file" | grep -vxF -- "$keys" || true)"
   fi
-  bootstrap_action_confirm "install SSH keys for $user" 1 || return 1
-  [[ -d "$ssh_dir" ]] || register_rollback "$ssh_dir" "rmdir -- $ssh_dir"
-  fs_mkdir_p "$ssh_dir"
-  chmod 0700 "$ssh_dir"
-  local tmp
-  tmp="$(mktemp)"
-  local k
-  for k in "$@"; do
-    [[ -z "$k" || "$k" =~ ^[[:space:]]*# ]] && continue
-    printf '%s\n' "$k" >>"$tmp"
-  done
-  if [[ -s "$tmp" ]]; then
-    if [[ -e "$key_file" || -L "$key_file" ]]; then
-      fs_backup_file "$key_file" >/dev/null || true
-      register_rollback "$key_file" "fs_restore_backup <backup> $key_file"
-    else
-      register_rollback "$key_file" "rm -f -- $key_file"
-    fi
-    cp -f -- "$tmp" "$key_file"
-    chmod 0600 "$key_file"
-    chown -R "$user:$user" "$home/.ssh"
+  if grep -qvE '^[[:space:]]*(#|$)' <<<"$other"; then
+    log_warn "$key_file has keys that are not in SSH_PUBLIC_KEYS; keeping them"
   fi
-  rm -f -- "$tmp"
+  content="${other:+$other
+}# BEGIN bootstrapd
+${keys}
+# END bootstrapd
+"
+  ensure_file "$key_file" "$content" 0600 "$user:$group"
 }
 
+# ssh_user_keycount USER — number of usable keys in the user's authorized_keys.
 ssh_user_keycount()
 {
-  local user="$1"
-  local home key_file
-  home="$(getent passwd "$user" | cut -d: -f6)"
-  local key_file="$home/.ssh/authorized_keys"
-  [[ -r "$key_file" ]] || {
-    echo 0
-    return
-  }
-  grep -cvE '^[[:space:]]*(#|$)' "$key_file"
+  local user="$1" home key_file line count=0
+  home="$(user_home "$user")"
+  key_file="$home/.ssh/authorized_keys"
+  if [[ -n "$home" && -r "$key_file" ]]; then
+    while IFS= read -r line; do
+      [[ "$line" =~ ^[[:space:]]*(#|$) ]] && continue
+      if ssh_key_valid "$line"; then
+        count=$((count + 1))
+      fi
+    done <"$key_file"
+  fi
+  printf '%d\n' "$count"
+}
+
+# --- admin access: the gate in front of disabling root login ---
+
+# user_can_sudo USER — true if USER itself gets passwordless root. Running
+# `sudo -u USER true` as root would only prove that root can become USER.
+user_can_sudo()
+{
+  sudo -n -u "$1" -- sudo -n true >/dev/null 2>&1
+}
+
+# admin_access_check — every precondition that can be verified from here.
+admin_access_check()
+{
+  local admin="$ADMIN_USER" rc=0 home shell dir mode effective
+  if ! user_exists "$admin"; then
+    log_error "admin access: user $admin does not exist"
+    return 1
+  fi
+  if [[ "$(ssh_user_keycount "$admin")" == "0" ]]; then
+    log_error "admin access: $admin has no valid SSH key; set SSH_PUBLIC_KEYS in bootstrap.conf"
+    rc=1
+  fi
+  if ! user_can_sudo "$admin"; then
+    log_error "admin access: $admin cannot use sudo without a password"
+    rc=1
+  fi
+  shell="$(user_shell "$admin")"
+  if [[ ! -x "$shell" || "$shell" == */nologin || "$shell" == */false ]]; then
+    log_error "admin access: $admin has no usable login shell ($shell)"
+    rc=1
+  fi
+  # sshd's StrictModes ignores keys below a path that others can write to.
+  home="$(user_home "$admin")"
+  for dir in "$home" "$home/.ssh" "$home/.ssh/authorized_keys"; do
+    [[ -e "$dir" ]] || continue
+    mode="$(stat -Lc '%a' -- "$dir")"
+    if ((8#$mode & 8#022)) || [[ ! "$(stat -Lc '%U' -- "$dir")" =~ ^($admin|root)$ ]]; then
+      log_error "admin access: sshd would reject $dir (owner or mode)"
+      rc=1
+    fi
+  done
+  if effective="$(sshd_effective_config "$admin")"; then
+    if ! grep -qx 'pubkeyauthentication yes' <<<"$effective"; then
+      log_error "admin access: sshd does not allow public keys for $admin"
+      rc=1
+    fi
+    if grep -q '^allowusers ' <<<"$effective" && ! grep -qE "^allowusers ${admin}(@|\$)" <<<"$effective"; then
+      log_error "admin access: AllowUsers in the sshd config excludes $admin"
+      rc=1
+    fi
+  fi
+  return "$rc"
+}
+
+# admin_login_seen — true if the journal shows a key login by the admin user.
+admin_login_seen()
+{
+  local hits
+  hits="$(journalctl -q --no-pager -o cat -t sshd -t sshd-session 2>/dev/null |
+    grep -cF "Accepted publickey for ${ADMIN_USER} from ")" || true
+  ((${hits:-0} > 0))
+}
+
+# admin_access_confirm — returns 0 only when it is safe to disable root login.
+admin_access_confirm()
+{
+  local answer asked=0 address
+  admin_access_check || return 1
+  if admin_login_seen; then
+    log_success "SSH login as $ADMIN_USER confirmed by the journal"
+    return 0
+  fi
+  if ((BOOTSTRAP_NON_INTERACTIVE)); then
+    log_warn "non-interactive: no SSH login as $ADMIN_USER seen yet; relying on the automatic checks"
+    return 0
+  fi
+
+  address="$(hostname -I 2>/dev/null | awk '{print $1}')"
+  printf '\n>>> The next step disables root login over SSH.\n'
+  printf '>>> Keep this terminal open. In a NEW terminal, check that this works:\n\n'
+  printf '    ssh %s@%s sudo -n id\n\n' "$ADMIN_USER" "${address:-$(hostname)}"
+  while :; do
+    printf 'Did it print uid=0(root)? [yes/no]: '
+    if ! bootstrap_prompt_read answer; then
+      printf '\n'
+      log_error "no terminal to confirm the $ADMIN_USER login; root login stays enabled"
+      return 1
+    fi
+    case "${answer,,}" in
+      yes)
+        if admin_login_seen; then
+          log_success "SSH login as $ADMIN_USER confirmed by the journal"
+          return 0
+        fi
+        if ((asked)); then
+          log_warn "continuing on the operator's word: no SSH login as $ADMIN_USER in the journal"
+          return 0
+        fi
+        asked=1
+        printf 'The system journal shows no SSH login as %s. Answer yes again only if you are sure.\n' "$ADMIN_USER"
+        ;;
+      no)
+        log_warn "root login stays enabled; run apply again when $ADMIN_USER can log in"
+        return 1
+        ;;
+    esac
+  done
 }

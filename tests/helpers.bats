@@ -3,33 +3,16 @@
 # These tests build a minimal sandbox in TEST_TMPDIR and exercise the helpers
 # without touching the host filesystem outside that directory.
 
+load test_helper
+
 setup()
 {
-  TEST_TMPDIR="$(mktemp -d)"
-  export BOOTSTRAP_STATE="$TEST_TMPDIR/state"
-  export BOOTSTRAP_ROOT="$TEST_TMPDIR"
-  mkdir -p "$BOOTSTRAP_STATE"
-
-  # Source libraries in the order bootstrap.sh does.
-  . "$BATS_TEST_DIRNAME/../lib/system.sh"
-  . "$BATS_TEST_DIRNAME/../lib/log.sh"
-  . "$BATS_TEST_DIRNAME/../lib/fs.sh"
-  . "$BATS_TEST_DIRNAME/../lib/network.sh"
-  . "$BATS_TEST_DIRNAME/../lib/packages.sh"
-  . "$BATS_TEST_DIRNAME/../lib/users.sh"
-  . "$BATS_TEST_DIRNAME/../lib/services.sh"
-  . "$BATS_TEST_DIRNAME/../lib/templates.sh"
-  . "$BATS_TEST_DIRNAME/../lib/rollback.sh"
-  . "$BATS_TEST_DIRNAME/../lib/ensure.sh"
-
-  BOOTSTRAP_DRY_RUN=0
-  BOOTSTRAP_VERBOSE=0
-  BOOTSTRAP_DEBUG=0
+  setup_sandbox
 }
 
 teardown()
 {
-  rm -rf "$TEST_TMPDIR"
+  teardown_sandbox
 }
 
 @test "fs_atomic_write creates a file" {
@@ -88,7 +71,7 @@ teardown()
   ensure_block "$TEST_TMPDIR/conf" "marker-a" "first"
   ensure_block "$TEST_TMPDIR/conf" "marker-a" "second"
   grep -qF "second" "$TEST_TMPDIR/conf"
-  ! grep -qF "first" "$TEST_TMPDIR/conf"
+  refute grep -qF "first" "$TEST_TMPDIR/conf"
 }
 
 @test "ensure_symlink is idempotent" {
@@ -170,7 +153,7 @@ EOF
   ensure_environment_variable BOOTSTRAP_TEST_VAR hello "$f"
   ensure_environment_variable BOOTSTRAP_TEST_VAR world "$f"
   grep -qF "BOOTSTRAP_TEST_VAR=world" "$f"
-  ! grep -qF "BOOTSTRAP_TEST_VAR=hello" "$f"
+  refute grep -qF "BOOTSTRAP_TEST_VAR=hello" "$f"
 }
 
 @test "user_create reuses an existing same-named group" {
@@ -192,19 +175,131 @@ EOF
   grep -qF -- "--gid admin" <<<"$out"
 }
 
-@test "ensure_mount appends fstab entries" {
-  skip "ensure_mount writes to /etc/fstab; requires root"
-  fstab="$TEST_TMPDIR/fstab"
-  : >"$fstab"
-  ensure_directory /etc
-  cp "$fstab" /tmp/fstab.bak 2>/dev/null || true
-  : >/etc/fstab
-  ensure_mount /dev/sdb1 /mnt/data ext4 defaults 0 2
-  cp /etc/fstab "$fstab"
-  grep -qF "/dev/sdb1 /mnt/data ext4 defaults 0 2" "$fstab"
-  ensure_mount /dev/sdb1 /mnt/data ext4 defaults 0 2
-  cp /etc/fstab "$fstab"
-  local count
-  count="$(grep -cF "/dev/sdb1 /mnt/data" "$fstab")"
-  [[ "$count" == "1" ]]
+@test "ensure_renamed moves a legacy path and rolls back" {
+  echo data >"$TEST_TMPDIR/old.conf"
+  ensure_renamed "$TEST_TMPDIR/old.conf" "$TEST_TMPDIR/new.conf"
+  ensure_renamed "$TEST_TMPDIR/old.conf" "$TEST_TMPDIR/new.conf"
+  [[ ! -e "$TEST_TMPDIR/old.conf" ]]
+  [[ "$(cat "$TEST_TMPDIR/new.conf")" == "data" ]]
+  replay_rollback
+  [[ "$(cat "$TEST_TMPDIR/old.conf")" == "data" ]]
+  [[ ! -e "$TEST_TMPDIR/new.conf" ]]
+}
+
+@test "ensure_block_renamed lets ensure_block refresh a legacy block" {
+  local rc="$TEST_TMPDIR/rc" before
+  echo "user line" >"$rc"
+  ensure_block "$rc" "old" "one"
+  bootstrap_rollback_clear
+  before="$(cat "$rc")"
+  ensure_block_renamed "$rc" "old" "new"
+  ensure_block "$rc" "new" "two"
+  [[ "$(grep -c '^# BEGIN ' "$rc")" == "1" ]]
+  [[ "$(grep -c '^# END new$' "$rc")" == "1" ]]
+  grep -qx "user line" "$rc"
+  grep -qx "two" "$rc"
+  refute grep -qx "one" "$rc"
+  replay_rollback
+  [[ "$(cat "$rc")" == "$before" ]]
+}
+
+
+@test "ensure_line keeps mode and position-independent content" {
+  printf 'a 1\nb 2\n' >"$TEST_TMPDIR/conf"
+  chmod 0640 "$TEST_TMPDIR/conf"
+  ensure_line "$TEST_TMPDIR/conf" "a 9"
+  [[ "$(cat "$TEST_TMPDIR/conf")" == $'b 2\na 9' ]]
+  [[ "$(stat -c '%a' "$TEST_TMPDIR/conf")" == "640" ]]
+}
+
+@test "ensure_block keeps mode, symlink, and backslashes" {
+  printf 'mine\n' >"$TEST_TMPDIR/real"
+  chmod 0644 "$TEST_TMPDIR/real"
+  ln -s real "$TEST_TMPDIR/rc"
+  ensure_block "$TEST_TMPDIR/rc" m 'one'
+  ensure_block "$TEST_TMPDIR/rc" m 'a\nb\\c &'
+  [[ -L "$TEST_TMPDIR/rc" ]]
+  [[ "$(stat -c '%a' "$TEST_TMPDIR/real")" == "644" ]]
+  grep -qxF 'a\nb\\c &' "$TEST_TMPDIR/real"
+  grep -qx mine "$TEST_TMPDIR/real"
+  refute grep -qx one "$TEST_TMPDIR/real"
+}
+
+@test "ensure_block refuses a block without its end marker" {
+  printf '# BEGIN m\nprecious\n' >"$TEST_TMPDIR/rc"
+  refute ensure_block "$TEST_TMPDIR/rc" m new
+  grep -qx precious "$TEST_TMPDIR/rc"
+}
+
+@test "ensure_file does not rewrite content that ends in a newline" {
+  ensure_file "$TEST_TMPDIR/conf" $'x\n'
+  ENSURE_CHANGED=0
+  ensure_file "$TEST_TMPDIR/conf" $'x\n'
+  [[ "$ENSURE_CHANGED" == "0" ]]
+}
+
+@test "ensure_directory and ensure_file correct a drifted mode" {
+  ensure_directory "$TEST_TMPDIR/d" 0750
+  ensure_file "$TEST_TMPDIR/d/f" x 0640
+  chmod 0777 "$TEST_TMPDIR/d" "$TEST_TMPDIR/d/f"
+  ensure_directory "$TEST_TMPDIR/d" 0750
+  ensure_file "$TEST_TMPDIR/d/f" x 0640
+  [[ "$(stat -c '%a' "$TEST_TMPDIR/d")" == "750" ]]
+  [[ "$(stat -c '%a' "$TEST_TMPDIR/d/f")" == "640" ]]
+}
+
+@test "ensure_package rejects more than one package" {
+  run ensure_package one two
+  [[ "$status" -ne 0 ]]
+}
+
+@test "ensure_commented_out disables a key in any case, once" {
+  printf 'port 22\nPort 2222\n#Port 1\nPortal x\n' >"$TEST_TMPDIR/conf"
+  ensure_commented_out "$TEST_TMPDIR/conf" Port
+  ensure_commented_out "$TEST_TMPDIR/conf" Port
+  [[ "$(grep -c '^# managed by bootstrapd: ' "$TEST_TMPDIR/conf")" == "2" ]]
+  grep -qx 'Portal x' "$TEST_TMPDIR/conf"
+}
+
+@test "rollback returns to the original after several edits, with odd file names" {
+  local f="$TEST_TMPDIR/it's a \$file"
+  printf 'A orig\nB orig\n' >"$f"
+  ensure_line "$f" "A new"
+  ensure_line "$f" "B new"
+  ensure_file "$f" "all new"
+  replay_rollback
+  [[ "$(cat "$f")" == $'A orig\nB orig' ]]
+}
+
+@test "restoring a symlink does not write through it" {
+  printf 'target\n' >"$TEST_TMPDIR/target"
+  ln -s target "$TEST_TMPDIR/link"
+  ensure_symlink "$TEST_TMPDIR/link" elsewhere
+  replay_rollback
+  [[ "$(readlink "$TEST_TMPDIR/link")" == "target" ]]
+  [[ "$(cat "$TEST_TMPDIR/target")" == "target" ]]
+}
+
+@test "log_info reaches the log file even without --verbose" {
+  [[ -z "$(log_info "quiet change")" ]]
+  grep -q "quiet change" "$BOOTSTRAP_STATE/bootstrap.log"
+  BOOTSTRAP_DRY_RUN=1
+  [[ "$(log_info "planned change")" == *"planned change"* ]]
+}
+
+@test "a release with the wrong checksum is not installed" {
+  net_download() { printf 'evil' >"$2"; }
+  fs_track() { echo "must not get this far" >&2; exit 1; }
+  run net_install_release yq
+  [[ "$status" -ne 0 && "$output" == *"checksum mismatch"* ]]
+}
+
+@test "every pinned release has a URL and a SHA-256 for both architectures" {
+  local name arch
+  for name in fnm uv starship yq; do
+    for arch in amd64 arm64; do
+      [[ "${BOOTSTRAP_RELEASES[$name.$arch.url]}" == https://* ]]
+      [[ "${BOOTSTRAP_RELEASES[$name.$arch.sha256]}" =~ ^[0-9a-f]{64}$ ]]
+    done
+  done
 }
