@@ -38,6 +38,7 @@ After updating, the first `apply` runs every module once, because older state fi
 - The admin user can run `npm install -g` and `fnm install` without sudo.
 
 ### Fixed
+- Containers that root runs write files about 6 times faster: they use the kernel's overlay instead of `fuse-overlayfs`. A server that already has images for root switches after they are removed; `apply` says how.
 - Containers no longer fill the kernel log with "martian source" messages (`net.ipv4.conf.all.log_martians` is no longer set; UFW switched it off again at every start anyway).
 - The check before root login is disabled understands wildcards in `AllowUsers`, and `DenyUsers`, `AllowGroups`, and `DenyGroups`.
 - A mistyped `TIMEZONE` or `LOCALE` is reported before the first change.

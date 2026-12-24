@@ -50,9 +50,33 @@ runroot = "/run/containers/storage"
 graphroot = "$PODMAN_STORAGE"
 
 [storage.options]
-mount_program = "/usr/bin/fuse-overlayfs"
 mountopt = "nodev"
 EOS
+}
+
+# Versions before 0.3 made root's containers use fuse-overlayfs, which is several
+# times slower than the kernel's overlay. Podman notes that in this file and keeps
+# using it, because the kernel reads such layers differently: deleted files would
+# come back. So the switch has to wait until no layer is left.
+_overlay_uses_fuse()
+{
+  [[ "$(cat "$PODMAN_STORAGE/overlay/.has-mount-program" 2>/dev/null)" == true ]]
+}
+
+_overlay_empty()
+{
+  [[ -z "$(find "$PODMAN_STORAGE/overlay" -mindepth 1 -maxdepth 1 -type d ! -name l ! -name staging -print -quit)" ]]
+}
+
+_switch_to_kernel_overlay()
+{
+  _overlay_uses_fuse || return 0
+  if ! _overlay_empty; then
+    log_warn "root's containers stay on the slower fuse-overlayfs while images from before exist. To switch, remove root's containers and images (sudo podman rm -af; sudo podman rmi -af), then run apply"
+    return 0
+  fi
+  log_info "switching root's containers to the kernel's overlay"
+  ((BOOTSTRAP_DRY_RUN)) || rm -f -- "$PODMAN_STORAGE/overlay/.has-mount-program"
 }
 
 # _ensure_subids FILE USER — gives USER 65536 subordinate IDs after the highest
@@ -78,6 +102,7 @@ mod_40_podman_check()
   for rule in "${PODMAN_UFW_RULES[@]}"; do
     ufw_has_rule "$rule" || return 1
   done
+  ! _overlay_uses_fuse || ! _overlay_empty || return 1
   # Fails if registries.conf or storage.conf is broken.
   podman info >/dev/null 2>&1
 }
@@ -93,6 +118,8 @@ mod_40_podman_install()
     dbus-user-session
   # Podman only recommends these. Which ones it uses depends on its version.
   ensure_packages_available passt netavark aardvark-dns containernetworking-plugins crun catatonit
+
+  _switch_to_kernel_overlay
 
   local rule
   for rule in "${PODMAN_UFW_RULES[@]}"; do

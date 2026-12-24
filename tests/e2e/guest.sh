@@ -99,6 +99,7 @@ verify()
   check "admin can create files in /srv/workspace" as_admin 'touch /srv/workspace/x'
   check "admin runs a rootless container by short name" as_admin 'podman run --rm alpine echo container-ok'
   check "root runs a container" podman run --rm docker.io/library/alpine true
+  check "root's containers use the kernel's overlay" grep -q '^overlay on / ' <(podman run --rm docker.io/library/alpine mount)
   podman network create e2e >/dev/null
   podman run -q -d --name long docker.io/library/alpine sleep 7200 >/dev/null
   podman run -q -d --name long2 --network e2e docker.io/library/alpine sleep 7200 >/dev/null

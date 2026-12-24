@@ -305,6 +305,19 @@ teardown()
   _registries_conf | grep -qxF 'unqualified-search-registries = ["docker.io", "quay.io", "ghcr.io"]'
 }
 
+@test "40-podman switches to the kernel's overlay once no old layer is left" {
+  PODMAN_STORAGE="$TEST_TMPDIR/storage"
+  refute grep -q mount_program <(_storage_conf)
+  _switch_to_kernel_overlay
+  mkdir -p "$PODMAN_STORAGE"/overlay/{l,abc}
+  printf true >"$PODMAN_STORAGE/overlay/.has-mount-program"
+  _switch_to_kernel_overlay
+  _overlay_uses_fuse
+  rmdir "$PODMAN_STORAGE/overlay/abc"
+  _switch_to_kernel_overlay
+  refute _overlay_uses_fuse
+}
+
 @test "40-podman gives out ID ranges that are free" {
   printf 'a:100000:65536\nb:165536:65536\n' >"$TEST_TMPDIR/subuid"
   _ensure_subids "$TEST_TMPDIR/subuid" admin
