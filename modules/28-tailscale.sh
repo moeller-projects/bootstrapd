@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
 # modules/28-tailscale.sh — Stage 2: Tailscale mesh VPN.
+# Runs after 30-security, so a pending enrollment cannot delay SSH hardening
+# and the firewall.
 set -Eeuo pipefail
 
 mod_28_tailscale_description()
@@ -12,30 +14,21 @@ mod_28_tailscale_stage()
 }
 mod_28_tailscale_dependencies()
 {
-  echo "20-users"
+  echo "30-security"
+}
+mod_28_tailscale_config_keys()
+{
+  echo "ENABLE_TAILSCALE HOSTNAME SSH_ACCESS SSH_PORT"
 }
 
 _install_tailscale()
 {
-  local tmp
-  bootstrap_action_confirm "install Tailscale from tailscale.com" 0 || return 1
-  tmp="$(mktemp -d)"
-  if ((BOOTSTRAP_DRY_RUN)); then
-    log_info "would install Tailscale via tailscale.com/install.sh"
-    rm -rf "$tmp"
-    return 0
-  fi
-
-  if ! curl --fail --location --silent --show-error --connect-timeout 15 --max-time 600 \
-    -o "$tmp/install.sh" -- "https://tailscale.com/install.sh"; then
-    rm -rf "$tmp"
-    return 1
-  fi
-  if ! sh "$tmp/install.sh"; then
-    rm -rf "$tmp"
-    return 1
-  fi
-  rm -rf "$tmp"
+  local base codename
+  base="https://pkgs.tailscale.com/stable/$(bootstrap_system_distro)"
+  codename="$(bootstrap_system_codename)"
+  ensure_gpg_key "$base/$codename.noarmor.gpg" /usr/share/keyrings/tailscale-archive-keyring.gpg
+  ensure_repo "$base" tailscale /usr/share/keyrings/tailscale-archive-keyring.gpg "$codename" main
+  ensure_package tailscale
 }
 
 mod_28_tailscale_check()
@@ -43,7 +36,10 @@ mod_28_tailscale_check()
   bootstrap_config_bool ENABLE_TAILSCALE || return 0
   command -v tailscale >/dev/null 2>&1 || return 1
   svc_active tailscaled || return 1
-  tailscale status >/dev/null 2>&1 || return 1
+  tailscale_connected || return 1
+  if [[ "$SSH_ACCESS" == "tailscale" ]]; then
+    [[ -z "$(ssh_public_rules "$SSH_PORT")" ]] || return 1
+  fi
 }
 
 mod_28_tailscale_install()
@@ -52,56 +48,70 @@ mod_28_tailscale_install()
 
   if ! command -v tailscale >/dev/null 2>&1; then
     log_info "installing Tailscale"
-    _install_tailscale || return 1
+    _install_tailscale
   fi
-
   ensure_service_enabled tailscaled
   ensure_service_running tailscaled
 
   if ((BOOTSTRAP_DRY_RUN)); then
-    log_info "would enroll Tailscale"
+    log_info "would enroll Tailscale if it is not connected"
     return 0
   fi
 
-  local hostname="${HOSTNAME:-$(hostname)}"
-  bootstrap_action_confirm "enroll Tailscale" 0 || return 1
+  if tailscale_connected; then
+    # `up` would insist on repeating every flag set by hand; `set` does not.
+    tailscale set --hostname="$HOSTNAME"
+  else
+    _enroll_tailscale
+  fi
+
+  # Only now can SSH_ACCESS=tailscale close the public port.
+  ensure_ssh_access
+}
+
+_enroll_tailscale()
+{
   if [[ -n "${TAILSCALE_AUTH_KEY:-}" ]]; then
     log_info "enrolling Tailscale with auth key"
-    tailscale up --hostname="$hostname" --accept-dns=false --authkey="$TAILSCALE_AUTH_KEY"
-    return $?
+    bootstrap_action_confirm "enroll Tailscale" 0
+    register_rollback tailscale "tailscale down"
+    # Passed as a file, because other users can read command lines.
+    local key_file rc=0
+    key_file="$(mktemp)"
+    printf '%s' "$TAILSCALE_AUTH_KEY" >"$key_file"
+    tailscale up --hostname="$HOSTNAME" --accept-dns=false --auth-key="file:$key_file" || rc=$?
+    rm -f -- "$key_file"
+    return "$rc"
   fi
-
-  if [[ "${BOOTSTRAP_NON_INTERACTIVE:-0}" == "1" ]]; then
-    log_error "TAILSCALE_AUTH_KEY is required for non-interactive Tailscale enrollment"
-    return 1
+  if ((BOOTSTRAP_NON_INTERACTIVE)); then
+    log_warn "Tailscale is installed but not connected; run: sudo tailscale up --accept-dns=false"
+    return 0
   fi
-
-  log_info "enrolling Tailscale interactively"
-  tailscale up --hostname="$hostname" --accept-dns=false
+  log_step "Tailscale: open the link below to add this server to your tailnet"
+  bootstrap_action_confirm "enroll Tailscale" 0
+  register_rollback tailscale "tailscale down"
+  tailscale up --hostname="$HOSTNAME" --accept-dns=false
 }
 
 mod_28_tailscale_validate()
 {
   bootstrap_config_bool ENABLE_TAILSCALE || return 0
-  command -v tailscale >/dev/null 2>&1 || {
-    log_error "tailscale missing"
-    return 1
-  }
   svc_active tailscaled || {
     log_error "tailscaled not active"
     return 1
   }
-  tailscale status >/dev/null 2>&1 || {
+  if ! tailscale_connected; then
+    if ((BOOTSTRAP_NON_INTERACTIVE)); then
+      return 0
+    fi
     log_error "tailscale not connected"
     return 1
-  }
-  return 0
+  fi
 }
 
 mod_28_tailscale_rollback()
 {
-  if command -v tailscale >/dev/null 2>&1; then
-    tailscale down >/dev/null 2>&1 || true
-  fi
-  ensure_service_disabled tailscaled 2>/dev/null || true
+  # The registry disconnects Tailscale only if this module connected it. An
+  # unconditional `tailscale down` could cut the operator's own connection.
+  :
 }

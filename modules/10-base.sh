@@ -3,6 +3,9 @@
 # Installs the foundational packages required by every other module.
 set -Eeuo pipefail
 
+AUTO_UPGRADES_FILE="${AUTO_UPGRADES_FILE:-/etc/apt/apt.conf.d/20auto-upgrades}"
+AUTO_UPGRADES_ORIGINS="${AUTO_UPGRADES_ORIGINS:-/etc/apt/apt.conf.d/52bootstrapd-unattended-upgrades}"
+
 mod_10_base_description()
 {
   echo "Install base packages and configure timezone/locale/hostname"
@@ -15,6 +18,10 @@ mod_10_base_dependencies()
 {
   echo ""
 }
+mod_10_base_config_keys()
+{
+  echo "HOSTNAME TIMEZONE LOCALE ENABLE_AUTO_UPDATES"
+}
 
 BASE_PACKAGES=(
   sudo
@@ -24,8 +31,7 @@ BASE_PACKAGES=(
   wget
   gnupg
   lsb-release
-  apt-transport-https
-  software-properties-common
+  locales
   ufw
   chrony
   unattended-upgrades
@@ -35,8 +41,47 @@ BASE_PACKAGES=(
   htop
   git
   rsync
+  unzip
   bash-completion
 )
+
+_auto_upgrades_conf()
+{
+  cat <<EOS
+APT::Periodic::Update-Package-Lists "1";
+APT::Periodic::Unattended-Upgrade "$1";
+APT::Periodic::AutocleanInterval "7";
+APT::Periodic::Download-Upgradeable-Packages "1";
+EOS
+}
+
+# Repositories that bootstrapd adds. apt appends this to the distro's list. The
+# Microsoft one is pinned to .NET, see ensure_microsoft_pin.
+_auto_upgrades_origins()
+{
+  cat <<'EOS'
+// Managed by bootstrapd.
+Unattended-Upgrade::Origins-Pattern {
+	"origin=Tailscale";
+	"origin=microsoft-*";
+};
+EOS
+}
+
+_auto_upgrades_on()
+{
+  [[ "$(cat "$AUTO_UPGRADES_FILE" 2>/dev/null)" == "$(_auto_upgrades_conf 1)" &&
+  "$(cat "$AUTO_UPGRADES_ORIGINS" 2>/dev/null)" == "$(_auto_upgrades_origins)" ]] &&
+    svc_enabled unattended-upgrades
+}
+
+# True if automatic updates are switched off, but the file that turned them on is
+# still there. One that somebody else wrote is none of our business.
+_auto_upgrades_left_on()
+{
+  ! bootstrap_config_bool ENABLE_AUTO_UPDATES &&
+    [[ "$(cat "$AUTO_UPGRADES_FILE" 2>/dev/null)" == "$(_auto_upgrades_conf 1)" ]]
+}
 
 mod_10_base_check()
 {
@@ -44,62 +89,68 @@ mod_10_base_check()
   for p in "${BASE_PACKAGES[@]}"; do
     pkg_installed "$p" || return 1
   done
-  return 0
+  [[ "$(hostnamectl --static)" == "$HOSTNAME" ]] || return 1
+  cmp -s /etc/localtime "/usr/share/zoneinfo/$TIMEZONE" || return 1
+  locale_generated "$LOCALE" || return 1
+  if bootstrap_config_bool ENABLE_AUTO_UPDATES; then
+    _auto_upgrades_on || return 1
+  else
+    ! _auto_upgrades_left_on || return 1
+  fi
+  svc_enabled chrony || return 1
+  microsoft_repo_pinned
 }
 
 mod_10_base_install()
 {
-  pkg_update_index
-  bootstrap_action_confirm "upgrade installed system packages" 0 || return 1
-  if ((!BOOTSTRAP_DRY_RUN)); then
-    DEBIAN_FRONTEND=noninteractive apt-get -y upgrade
+  if pkg_installed packages-microsoft-prod; then
+    ensure_microsoft_pin
   fi
+  pkg_update_index
+  bootstrap_action_confirm "upgrade installed system packages" 0
+  pkg_upgrade
   ensure_packages "${BASE_PACKAGES[@]}"
 
-  ensure_hostname "${HOSTNAME:-$(hostname)}"
-  ensure_timezone "${TIMEZONE:-UTC}"
-  ensure_locale "${LOCALE:-en_US.UTF-8}"
+  ensure_hostname "$HOSTNAME"
+  ensure_timezone "$TIMEZONE"
+  ensure_locale "$LOCALE"
 
-  # Shell: ensure bash-completion is wired up.
-  if [[ -f /etc/bash.bashrc ]] && ! grep -qF "bash_completion" /etc/bash.bashrc; then
-    ensure_line /etc/bash.bashrc '[[ -r /usr/share/bash-completion/bash_completion ]] && . /usr/share/bash-completion/bash_completion'
-  fi
-
-  # Auto-updates (unattended-upgrades is installed, but enable it).
   if bootstrap_config_bool ENABLE_AUTO_UPDATES; then
-    ensure_package unattended-upgrades
-    if [[ ! -f /etc/apt/apt.conf.d/20auto-upgrades ]]; then
-      ensure_file /etc/apt/apt.conf.d/20auto-upgrades \
-        $'APT::Periodic::Update-Package-Lists "1";
-APT::Periodic::Unattended-Upgrade "1";
-APT::Periodic::AutocleanInterval "7";
-APT::Periodic::Download-Upgradeable-Packages "1";
-'
-    fi
+    # Which distro updates qualify stays with 50unattended-upgrades, which
+    # covers security updates on Debian and Ubuntu.
+    ensure_file "$AUTO_UPGRADES_FILE" "$(_auto_upgrades_conf 1)"$'\n'
+    ensure_file "$AUTO_UPGRADES_ORIGINS" "$(_auto_upgrades_origins)"$'\n'
     ensure_service_enabled unattended-upgrades
+  elif _auto_upgrades_left_on; then
+    ensure_file "$AUTO_UPGRADES_FILE" "$(_auto_upgrades_conf 0)"$'\n'
   fi
 
-  # chrony for time sync.
   ensure_service_enabled chrony
   ensure_service_running chrony
 }
 
+mod_10_base_upgrade()
+{
+  pkg_update_index
+  bootstrap_action_confirm "upgrade installed system packages" 0
+  pkg_upgrade
+}
+
 mod_10_base_validate()
 {
-  local p
+  local p rc=0
   for p in "${BASE_PACKAGES[@]}"; do
     pkg_installed "$p" || {
       log_error "missing package: $p"
-      return 1
+      rc=1
     }
   done
-  [[ "$(date +%Z)" != "UTC" ]] || true # UTC is fine; just a sanity hook.
-  return 0
+  return "$rc"
 }
 
 mod_10_base_rollback()
 {
-  # Removing the base packages would break the system. Rollback only removes
-  # what this module explicitly added and is otherwise a no-op.
+  # Removing the base packages would break the system. Changed files are
+  # restored from the rollback registry.
   :
 }

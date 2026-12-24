@@ -1,16 +1,12 @@
 #!/usr/bin/env bash
-# modules/60-ai.sh — Stage 5: AI tooling, run under the sandboxed `agent` account.
+# modules/60-ai.sh — Stage 5: AI tooling for the sandboxed `agent` account.
 #
 # Tools installed:
 #   OpenClaw, Pi Coding Agent, Codex CLI, Claude Code, Ollama (optional)
 #
-# Architecture:
-#   - Binaries install system-wide (or via npm/bun).
-#   - Each tool runs as a systemd *user* service under the `agent` account,
-#     never under admin.
-#   - agent owns /srv/agent/{workspace,cache,logs,models}; symlinks to its
-#     $HOME/{workspace,cache,logs,models} are created in 25-filesystem.
-#   - Logs go to journald (per-user) AND /srv/agent/logs/<tool>.log.
+# The programs are installed system-wide by root. They are interactive command
+# line tools, so there is nothing to run as a service. Start them as agent:
+#   sudo -u agent -H env -C /srv/agent/workspace claude
 set -Eeuo pipefail
 
 mod_60_ai_description()
@@ -25,191 +21,119 @@ mod_60_ai_dependencies()
 {
   echo "25-filesystem 50-dev 55-shell"
 }
+mod_60_ai_config_keys()
+{
+  echo "AGENT_USER ENABLE_OPENCLAW ENABLE_PI ENABLE_CODEX ENABLE_CLAUDE ENABLE_OLLAMA"
+}
+
+# "<config key> <command> <npm package>" per line.
+_ai_npm_tools()
+{
+  cat <<'EOS'
+ENABLE_OPENCLAW openclaw openclaw
+ENABLE_PI pi @earendil-works/pi-coding-agent
+ENABLE_CODEX codex @openai/codex
+ENABLE_CLAUDE claude @anthropic-ai/claude-code
+EOS
+}
+
+# The vendor's installer sets up a service. Other installations may have none.
+_ollama_stopped()
+{
+  systemctl cat ollama.service >/dev/null 2>&1 && ! svc_active ollama
+}
 
 mod_60_ai_check()
 {
-  if bootstrap_config_bool ENABLE_PI; then
-    command -v pi >/dev/null || return 1
-  fi
-  return 0
-}
-
-_install_user_unit()
-{
-  # _install_user_unit USER UNIT_NAME EXEC [WORKING_DIR]
-  local user="$1" unit_name="$2" exec="$3" workdir="${4:-/srv/agent/workspace}"
-  local home unit_dir unit_path uid content
-  home="$(getent passwd "$user" | cut -d: -f6)"
-  uid="$(id -u "$user")"
-  unit_dir="$home/.config/systemd/user"
-  unit_path="$unit_dir/${unit_name}.service"
-
-  if [[ -f "$unit_path" ]] && grep -qF "ExecStart=${exec}" "$unit_path"; then
-    log_debug "user unit already present: $unit_name"
-    return 0
-  fi
-  ensure_directory "$unit_dir" 0700 "$user:$user"
-  content="$(
-    cat <<EOF
-[Unit]
-Description=BootstrapX managed: ${unit_name}
-After=network-online.target
-Wants=network-online.target
-
-[Service]
-Type=simple
-WorkingDirectory=${workdir}
-ExecStart=${exec}
-Restart=on-failure
-RestartSec=10
-StandardOutput=journal
-StandardError=journal
-
-[Install]
-WantedBy=default.target
-EOF
-  )"
-  ensure_file "$unit_path" "$content" 0644 "$user:$user"
-
-  if ((EUID == 0)); then
-    mkdir -p "/run/user/${uid}" 2>/dev/null || true
-    chown "$user:$user" "/run/user/${uid}" 2>/dev/null || true
-    su - "$user" -s /bin/bash -c "XDG_RUNTIME_DIR=/run/user/${uid} systemctl --user daemon-reload" 2>/dev/null || true
+  local key cmd package
+  while read -r key cmd package; do
+    if bootstrap_config_bool "$key"; then
+      command -v "$cmd" >/dev/null || return 1
+    fi
+  done < <(_ai_npm_tools)
+  if bootstrap_config_bool ENABLE_OLLAMA; then
+    command -v ollama >/dev/null || return 1
+    ! _ollama_stopped || return 1
+  else
+    ! svc_claimed ollama || return 1
   fi
 }
 
 mod_60_ai_install()
 {
-  local agent="${AGENT_USER:-agent}"
-
-  # ---- OpenClaw ----
-  if bootstrap_config_bool ENABLE_OPENCLAW; then
-    if ! command -v openclaw >/dev/null && [[ ! -d /opt/openclaw ]]; then
-      log_info "installing OpenClaw"
-      bootstrap_action_confirm "install OpenClaw from a remote repository" 0 || return 1
-      if ((!BOOTSTRAP_DRY_RUN)); then
-        ensure_directory /opt/openclaw 0755 root:root
-        if ! git clone --depth 1 https://github.com/openclaw/openclaw.git /opt/openclaw 2>/dev/null; then
-          log_error "openclaw clone failed"
-          return 1
-        fi
-        if [[ -f /opt/openclaw/install.sh ]]; then
-          bash /opt/openclaw/install.sh || return 1
-        fi
-      fi
+  local -a tools=()
+  local entry key cmd package home unit
+  mapfile -t tools < <(_ai_npm_tools)
+  for entry in "${tools[@]}"; do
+    read -r key cmd package <<<"$entry"
+    if bootstrap_config_bool "$key" && ! command -v "$cmd" >/dev/null 2>&1; then
+      log_info "installing $cmd"
+      npm_install_global "$package"
     fi
+  done
+
+  if ! bootstrap_config_bool ENABLE_OLLAMA; then
+    svc_release_unit ollama
+  elif ! command -v ollama >/dev/null 2>&1; then
+    log_info "installing Ollama"
+    bootstrap_action_confirm "install Ollama from the vendor's installer (unpinned)" 0
+    svc_claim ollama
+    net_run_installer https://ollama.com/install.sh
+  elif _ollama_stopped; then
+    svc_claim ollama
+    ensure_service_enabled ollama
+    ensure_service_running ollama
   fi
 
-  # ---- Pi Coding Agent ----
-  if bootstrap_config_bool ENABLE_PI; then
-    if ! command -v pi >/dev/null 2>&1; then
-      log_info "installing Pi Coding Agent"
-      bootstrap_action_confirm "install Pi Coding Agent from a remote installer" 0 || return 1
-      if ((!BOOTSTRAP_DRY_RUN)); then
-        if ! curl --fail --location --silent --show-error \
-          --connect-timeout 15 --max-time 300 \
-          https://pi.dev/install.sh | bash 2>/dev/null; then
-          log_error "pi install failed"
-          return 1
-        fi
-        if [[ -f "$HOME/.local/bin/pi" ]]; then
-          install -m 0755 "$HOME/.local/bin/pi" /usr/local/bin/pi
-        elif [[ -f /root/.local/bin/pi ]]; then
-          install -m 0755 /root/.local/bin/pi /usr/local/bin/pi
-        fi
+  # Versions before 0.3 wrote units that called the tools with options they do
+  # not have. They were never enabled.
+  if user_exists "$AGENT_USER"; then
+    home="$(user_home "$AGENT_USER")"
+    for unit in pi-agent codex-agent claude-agent; do
+      unit="$home/.config/systemd/user/$unit.service"
+      if grep -qE '^Description=bootstrap[dx] managed:' "$unit" 2>/dev/null; then
+        ensure_file_absent "$unit"
       fi
-    fi
+    done
   fi
 
-  # ---- Codex CLI (npm) ----
-  if bootstrap_config_bool ENABLE_CODEX; then
-    if ! command -v codex >/dev/null 2>&1 && command -v npm >/dev/null; then
-      log_info "installing Codex CLI"
-      bootstrap_action_confirm "install Codex CLI from npm" 0 || return 1
-      if ((!BOOTSTRAP_DRY_RUN)) &&
-        ! npm install -g @openai/codex 2>/dev/null; then
-        log_error "codex npm install failed"
-        return 1
-      fi
-    fi
-  fi
+  # Lingering lets services that agent sets up run without an open session.
+  ensure_linger "$AGENT_USER"
+}
 
-  # ---- Claude Code (npm) ----
-  if bootstrap_config_bool ENABLE_CLAUDE; then
-    if ! command -v claude >/dev/null 2>&1 && command -v npm >/dev/null; then
-      log_info "installing Claude Code"
-      bootstrap_action_confirm "install Claude Code from npm" 0 || return 1
-      if ((!BOOTSTRAP_DRY_RUN)) &&
-        ! npm install -g @anthropic-ai/claude-code 2>/dev/null; then
-        log_error "claude npm install failed"
-        return 1
-      fi
+mod_60_ai_upgrade()
+{
+  local key cmd package
+  local -a packages=()
+  while read -r key cmd package; do
+    if bootstrap_config_bool "$key"; then
+      packages+=("$package@latest")
     fi
+  done < <(_ai_npm_tools)
+  if ((${#packages[@]})); then
+    npm_install_global "${packages[@]}"
   fi
-
-  # ---- Ollama (optional local LLM server) ----
   if bootstrap_config_bool ENABLE_OLLAMA; then
-    if ! command -v ollama >/dev/null 2>&1; then
-      log_info "installing Ollama"
-      bootstrap_action_confirm "install Ollama from a remote installer" 0 || return 1
-      if ((!BOOTSTRAP_DRY_RUN)); then
-        if ! curl --fail --location --silent --show-error \
-          --connect-timeout 15 --max-time 600 \
-          https://ollama.com/install.sh | bash 2>/dev/null; then
-          log_error "ollama install failed"
-          return 1
-        fi
-        ensure_service_enabled ollama
-      fi
-    fi
-  fi
-
-  # ---- systemd user services under agent ----
-  if user_exists "$agent" && ((EUID == 0)); then
-    if command -v pi >/dev/null; then
-      _install_user_unit "$agent" pi-agent "/usr/local/bin/pi --loop" /srv/agent/workspace
-    fi
-    if command -v codex >/dev/null; then
-      _install_user_unit "$agent" codex-agent "/usr/local/bin/codex --auto" /srv/agent/workspace
-    fi
-    if command -v claude >/dev/null; then
-      _install_user_unit "$agent" claude-agent "/usr/local/bin/claude --auto" /srv/agent/workspace
-    fi
-    # Enable lingering so the agent's services start without an open session.
-    if command -v loginctl >/dev/null; then
-      bootstrap_action_confirm "enable login linger for $agent" 1 || return 1
-      if ((!BOOTSTRAP_DRY_RUN)) && ((!BOOTSTRAP_ACTION_SKIPPED)); then
-        register_rollback "$agent" "loginctl disable-linger $agent"
-        loginctl enable-linger "$agent" || return 1
-      fi
-    fi
-
+    bootstrap_action_confirm "upgrade Ollama with the vendor's installer (unpinned)" 0
+    net_run_installer https://ollama.com/install.sh
   fi
 }
 
 mod_60_ai_validate()
 {
-  if bootstrap_config_bool ENABLE_PI && ! command -v pi >/dev/null; then
-    log_warn "pi not installed"
-  fi
-  if bootstrap_config_bool ENABLE_CODEX && ! command -v codex >/dev/null; then
-    log_warn "codex not installed"
-  fi
-  if bootstrap_config_bool ENABLE_CLAUDE && ! command -v claude >/dev/null; then
-    log_warn "claude not installed"
-  fi
-  if bootstrap_config_bool ENABLE_OPENCLAW && [[ ! -d /opt/openclaw ]] && ! command -v openclaw >/dev/null; then
-    log_warn "openclaw not installed"
-  fi
-  return 0
+  local rc=0 key cmd package
+  while read -r key cmd package; do
+    if bootstrap_config_bool "$key" &&
+      ! user_run "$AGENT_USER" "$cmd" --version </dev/null >/dev/null 2>&1; then
+      log_error "$AGENT_USER cannot run $cmd ($package)"
+      rc=1
+    fi
+  done < <(_ai_npm_tools)
+  return "$rc"
 }
 
 mod_60_ai_rollback()
 {
-  local agent="${AGENT_USER:-agent}"
-  if user_exists "$agent"; then
-    local home
-    home="$(getent passwd "$agent" | cut -d: -f6)"
-    rm -f "$home/.config/systemd/user"/{pi-agent,codex-agent,claude-agent,ollama}.service 2>/dev/null || true
-  fi
+  # Removed units and linger are in the rollback registry. Programs stay.
+  :
 }

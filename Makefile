@@ -1,14 +1,15 @@
-.PHONY: help lint test bats ci doctor release clean
+.PHONY: help lint test e2e ci doctor release clean
 
 SHELL := /usr/bin/env bash
 
 help:
-	@echo 'BootstrapX targets:'
+	@echo 'bootstrapd targets:'
 	@echo '  make lint      - run pipelines/lint.sh (shellcheck + shfmt)'
 	@echo '  make test      - run pipelines/test.sh (bats)'
+	@echo '  make e2e       - full installs in VMs (needs KVM), via pipelines/e2e.sh'
 	@echo '  make doctor    - run pipelines/doctor.sh'
 	@echo '  make release   - build a versioned tarball via pipelines/release.sh'
-	@echo '  make ci        - run the full pipeline (everything)'
+	@echo '  make ci        - run lint, test, doctor, and the docs checks (not e2e)'
 	@echo '  make clean     - remove state logs and tmp files'
 
 lint:
@@ -18,14 +19,16 @@ test:
 	./pipelines/test.sh
 
 doctor:
-	sudo ./pipelines/doctor.sh || ./pipelines/doctor.sh
+	sudo ./pipelines/doctor.sh
 
 release:
 	./pipelines/release.sh release
 
-ci: lint test doctor
-	./pipelines/lint-docs.sh
-	./pipelines/lint-yml.sh
+ci:
+	./pipelines/ci.sh
+
+e2e:
+	./pipelines/e2e.sh
 
 clean:
 	./bootstrap.sh clean

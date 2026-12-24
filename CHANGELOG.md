@@ -1,11 +1,90 @@
 # Changelog
 
-All notable changes to BootstrapX are documented in this file.
+All notable changes to bootstrapd are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.3.0] - Unreleased
+
+After updating, the first `apply` runs every module once, because older state files do not say which configuration they were made for. Settings that older versions wrote to the wrong place are corrected.
+
+### Security
+- Root login is disabled only after an admin login is confirmed. The prompt used to read its answer from the list of modules, so it never waited and skipped the next module. The sudo and key checks now test what they claim.
+- A failing command stops a module and undoes its changes. Failures inside modules used to be ignored and recorded as `ok`.
+- SSH hardening moved to `/etc/ssh/sshd_config.d/00-bootstrapd.conf` and is verified with `sshd -T`, so cloud-init's drop-in can no longer re-enable passwords. Changing `SSH_PORT` works with Ubuntu's `ssh.socket`.
+- New `SSH_ACCESS=tailscale` closes SSH to the internet.
+- fnm, uv, starship, and yq are pinned with SHA-256 checksums. Tailscale comes from its signed apt repository.
+- `bootstrap.conf`, state, and backups are readable by root only. Release tarballs no longer include local files such as `bootstrap.conf`.
+- Microsoft's apt repository may only supply .NET. It used to replace distro packages as well, such as Podman's `containernetworking-plugins`.
+- `deploy` can no longer pass options to `systemctl`, restart units that reboot or halt the server, or restart template instances. `podman-kube@FILE` would run containers as root. Use a script in `/usr/local/bin/deploy-*` for template instances of your own.
+- Turning off `ENABLE_T3CODE`, `ENABLE_CADDY`, `ENABLE_PIGEONS`, `ENABLE_OLLAMA`, `ENABLE_FAIL2BAN`, or `ENABLE_AUTO_UPDATES` stops what bootstrapd had started. It used to keep running. [CONFIGURATION.md](CONFIGURATION.md#switching-something-off) lists what stays.
+- `agent`, and `deploy` unless `DEPLOY_SSH_ENABLED` is on, are refused by sshd. A nologin shell still let them open tunnels. Turning `DEPLOY_SSH_ENABLED` off also removes the keys.
+- The homes of admin and deploy are closed to other users. On Debian 12, everyone could read them, including AI agents. If a web server serves files from there, move them to `/srv`.
+- After a change of `DEPLOY_USER` or `AGENT_USER`, the former account can no longer log in, and its services stop. The new agent user takes over the files of the former one, such as T3 Code.
+- After a change of `ADMIN_USER`, the former admin loses sudo as soon as the login of the new one is confirmed. `doctor` reports accounts that still have it.
+- Only log records that sshd itself wrote as root count as proof of an admin login. Any local user could fake one, and so could a stranger with a made-up user name.
+- `/srv/repos` is writable by admin only, and admin's Git no longer trusts repositories of other users. `deploy` could swap a repository for its own, whose hooks then ran as admin.
+- `validate`, `doctor`, and `apply` notice weakened settings and `apply` repairs them: a firewall that lets everything in, a stopped audit log, changed Fail2Ban limits, kernel settings changed at runtime, and missing settings for automatic updates. They used to be reported as up to date.
+- Root no longer follows symlinks that `agent` or `deploy` put into their own directories. `agent` could replace `/srv/agent/cache` with a link and get any directory of root's at the next `apply`.
+
+### Added
+- `AGENT_MEMORY_MAX` limits the memory of T3 Code and its agents to 80% by default, so that they cannot bring down the whole server.
+- `doctor`, `status`, and `apply` say when a restart is needed to finish an update, such as a new kernel.
+- `apply --upgrade` upgrades system packages, Node.js, Python, Bun, ruff, and the AI tools. `update` uses it. These stayed at the version that was current when they were installed.
+- `65-caddy` implements `ENABLE_CADDY`. `ENABLE_TMUX`, `ENABLE_MONITORING`, `ENABLE_PODMAN`, `PYTHON_VERSION`, and `DEPLOY_SUDO_RESTRICTED=false` now have an effect.
+- `ENABLE_T3CODE` installs T3 Code as a service of the agent user. `doctor` fails if T3 Code runs as root.
+- `make e2e` installs bootstrapd in VMs with Debian 12, Debian 13, and Ubuntu 24.04.
+- Config validation before the first change, warnings for unknown keys, `--verbose`, `-h`, `--version`, and a lock against parallel runs.
+- The admin user can run `npm install -g` and `fnm install` without sudo.
+
+### Fixed
+- Containers that root runs write files about 6 times faster: they use the kernel's overlay instead of `fuse-overlayfs`. A server that already has images for root switches after they are removed; `apply` says how.
+- Containers no longer fill the kernel log with "martian source" messages (`net.ipv4.conf.all.log_martians` is no longer set; UFW switched it off again at every start anyway).
+- The check before root login is disabled understands wildcards in `AllowUsers`, and `DenyUsers`, `AllowGroups`, and `DenyGroups`.
+- A mistyped `TIMEZONE` or `LOCALE` is reported before the first change.
+- An `apply` after the first one needs 1 GiB of free disk space instead of 5.
+- A download is tried again after a temporary server error instead of stopping `apply`.
+- `doctor` no longer ends with an internal error message when a check fails.
+- `update` stops if `git pull` fails. It used to go on with the old version, as if it had been updated.
+- Debuggers such as `gdb` and `strace` work without root again (`kernel.yama.ptrace_scope` is 1 instead of 2). They still cannot attach to other running programs.
+- Automatic updates include Tailscale and Microsoft's .NET packages.
+- New versions of fnm, uv, starship, and yq in `lib/versions.sh` reach servers that already have an older one.
+- Containers that root runs have network access on Debian 13, where UFW blocked it, and keep it when `30-security` runs again or settings in `/etc/sysctl.d` are reloaded.
+- Rollback of `50-dev` no longer uninstalls a T3 Code that was there before.
+- Rollback no longer fails if a directory it should remove is already gone.
+- Rollback restores the content of dotfiles that are symlinks. It used to restore only the link.
+- Rollback ends the sessions of `deploy` and `agent` before it removes the accounts, which failed while they had processes.
+- Turning T3 Code on again no longer fails when it starts by itself at the same moment.
+- `state/bootstrap.log` includes the output of apt, npm, and vendor installers, which error messages refer to. It no longer grows without limit.
+- System upgrades include new kernels on Debian. They were held back when automatic updates were off.
+- The Quadlet example runs a web server. It used to start a container that ended at once, every 10 seconds. Debian 12 no longer gets it, because its Podman 4.3 does not support Quadlets.
+- Fixes in `lib/` and `files/` reach servers that are already set up: every module runs once after they change. Only a change in the module's own file used to count.
+- `rollback` finishes even if the SSH connection drops. Ctrl-C ends it after the current step, and running it again undoes the rest.
+- Rollback keeps the steps that failed, so that running it again can finish them. It used to forget them.
+- Skipping the SSH firewall rule in `apply --interactive` stops the module. The firewall used to go up without the rule.
+- SSH hardening no longer sets `MaxAuthTries 3`, which locked out admins whose ssh-agent holds several keys.
+- `rollback` works after a successful apply, for a single module, and returns to the original file after several edits. `rollback --dry-run` changes nothing. Rolling back no longer deletes the deploy user's home or the admin's access.
+- Changed config keys are applied on the next run.
+- Fail2Ban reads the journal, so it starts on Debian 12 and later.
+- `/srv` directories get their intended owner and mode, so admin can clone into `/srv/repos`.
+- Podman's registry list, the `node`, `npm`, and `npx` links, monitoring packages, `needrestart`, `ruff`, `pipx`, and `black`.
+- Debian 13 no longer fails on `software-properties-common`.
+- `ensure_line` and `ensure_block` keep the mode and owner of the files they edit.
+- `doctor` checks that tools work for admin and agent, lists all checks in its JSON, and exits 1 on failure.
+- `bootstrap.sh`, `kickstart.sh`, and the pipelines are executable. `kickstart.sh` works with `curl | bash`.
+
+### Removed
+- Helpers that nothing used, among them `ensure_cron`, `ensure_timer`, `ensure_mount`, `ensure_sysctl`, `ensure_template`, and `ensure_service_disabled`, and the sample units in `files/systemd`. Podman ships its own `podman-auto-update.timer`.
+- `ENABLE_DOCKER`, which never did anything.
+- The `pi-agent`, `codex-agent`, and `claude-agent` user services, which called the tools with options they do not have.
+- The invalid AppArmor file `/etc/apparmor.d/boot_profile`.
+
+### Changed
+- A release is built only if all checks pass, including the installations in VMs, and if the tag matches `VERSION`.
+- The tools and GitHub Actions that check this repository have pinned versions and, where they are downloaded directly, checksums.
+- `tailscale` and `pigeons` run after SSH hardening.
+- Renamed the project from BootstrapX to bootstrapd in all output, docs, URLs, artifact names, and managed paths. When the affected modules' install step next runs, existing `bootstrapx` files and shell blocks are renamed in place.
 
 ## [0.2.0] - 2026-07-10
 
@@ -52,6 +131,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Example config: `examples/bootstrap.conf.example`.
 - `Makefile` for `make shellcheck`, `make shfmt`, `make bats`, `make test`, `make doctor`.
 
-[Unreleased]: https://github.com/OWNER/bootstrapx/compare/v0.2.0...HEAD
-[0.2.0]: https://github.com/OWNER/bootstrapx/releases/tag/v0.2.0
-[0.1.0]: https://github.com/OWNER/bootstrapx/releases/tag/v0.1.0
+[0.3.0]: https://github.com/moeller-projects/bootstrapd/releases/tag/v0.3.0
+[0.2.0]: https://github.com/moeller-projects/bootstrapd/releases/tag/v0.2.0
+[0.1.0]: https://github.com/moeller-projects/bootstrapd/releases/tag/v0.1.0

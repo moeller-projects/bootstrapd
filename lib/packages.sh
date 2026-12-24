@@ -10,6 +10,24 @@ pkg_installed()
     grep -q '^install ok installed$'
 }
 
+# pkg_available NAME — true if the configured apt sources offer NAME.
+pkg_available()
+{
+  local candidate
+  candidate="$(LC_ALL=C apt-cache policy -- "$1" 2>/dev/null | awk '/Candidate:/ {print $2}')"
+  [[ -n "$candidate" && "$candidate" != "(none)" ]]
+}
+
+# apt-get without questions: keeps locally modified conffiles and waits for
+# cloud-init or unattended-upgrades to release the lock.
+_apt_get()
+{
+  DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE="${NEEDRESTART_MODE:-l}" log_command apt-get \
+    -o DPkg::Lock::Timeout=300 -o Acquire::Retries=3 \
+    -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold \
+    "$@" </dev/null
+}
+
 pkg_install()
 {
   local name="$1"
@@ -17,7 +35,7 @@ pkg_install()
     log_info "would apt-get install -y $name"
     return 0
   fi
-  DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends "$name"
+  _apt_get install -y --no-install-recommends "$name"
 }
 
 pkg_install_many()
@@ -34,7 +52,7 @@ pkg_install_many()
     log_info "would apt-get install -y ${names[*]}"
     return 0
   fi
-  DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends "${names[@]}"
+  _apt_get install -y --no-install-recommends "${names[@]}"
 }
 
 pkg_update_index()
@@ -43,51 +61,44 @@ pkg_update_index()
     log_info "would apt-get update"
     return 0
   fi
-  apt-get update
+  _apt_get update
 }
 
 pkg_upgrade()
 {
   if ((BOOTSTRAP_DRY_RUN)); then
-    log_info "would apt-get -y upgrade"
+    log_info "would apt-get -y --with-new-pkgs upgrade"
     return 0
   fi
-  DEBIAN_FRONTEND=noninteractive apt-get -y upgrade
+  # A new kernel on Debian is a new package, which plain upgrade holds back.
+  _apt_get -y --with-new-pkgs upgrade
 }
 
-# pkg_repo_add LINE NAME [SIGNED_BY]  — adds a deb line via "deb822" sources.
-# Writes /etc/apt/sources.list.d/<name>.sources and runs apt-get update.
+# pkg_repo_add URI NAME [SIGNED_BY] [SUITE] [COMPONENTS] — writes
+# /etc/apt/sources.list.d/<name>.sources and refreshes the index. SUITE defaults
+# to the release codename (bookworm, noble).
 pkg_repo_add()
 {
-  local line="$1" name="$2" signed_by="${3:-}"
+  local uri="$1" name="$2" signed_by="${3:-}" suite="${4:-}" components="${5:-main}"
   local path="/etc/apt/sources.list.d/${name}.sources"
-  local body=""
+  local body
+  suite="${suite:-$(bootstrap_system_codename)}"
+  body="Types: deb
+URIs: ${uri}
+Suites: ${suite}
+Components: ${components}
+"
   if [[ -n "$signed_by" ]]; then
     body+="Signed-By: ${signed_by}
 "
   fi
-  body+="Types: deb
-"
-  body+="URIs: ${line}
-"
-  body+="Suites: $(bootstrap_system_distro)
-"
-  body+="Components: main
-"
   if ((BOOTSTRAP_DRY_RUN)); then
     log_info "would write $path and apt-get update"
     return 0
   fi
-  local existed=0
-  [[ -e "$path" || -L "$path" ]] && existed=1
-  if ((existed)); then
-    fs_backup_file "$path" >/dev/null || true
-    register_rollback "$path" "fs_restore_backup <backup> $path"
-  else
-    register_rollback "$path" "rm -f -- $path"
-  fi
-  fs_atomic_write "$path" "$body"
-  apt-get update
+  fs_track "$path" || return 1
+  fs_atomic_write "$path" "$body" || return 1
+  pkg_update_index
 }
 
 # pkg_gpg_key URL DEST  — downloads a GPG key to /etc/apt/keyrings/<name>.
@@ -98,25 +109,19 @@ pkg_gpg_key_install()
     log_info "would fetch GPG key $url -> $dest"
     return 0
   fi
-  if [[ -e "$dest" || -L "$dest" ]]; then
-    fs_backup_file "$dest" >/dev/null || true
-    register_rollback "$dest" "fs_restore_backup <backup> $dest"
-  else
-    register_rollback "$dest" "rm -f -- $dest"
-  fi
-  fs_mkdir_p /etc/apt/keyrings
+  fs_track "$dest" || return 1
   net_download "$url" "$dest" "0644"
 }
 
-# pkg_gpg_key_dearmor FILE DEST  — converts ASCII-armored key to binary.
-pkg_gpg_key_dearmor()
+# npm_install_global PACKAGE... — installs npm packages for all users, with
+# their commands in /usr/local/bin. The default prefix would tie them to one
+# Node.js version and keep them off everyone else's PATH.
+npm_install_global()
 {
-  local src="$1" dest="$2"
+  bootstrap_action_confirm "install from npm: $*" 0 || return 1
   if ((BOOTSTRAP_DRY_RUN)); then
-    log_info "would dearmor $src -> $dest"
+    log_info "would npm install -g $*"
     return 0
   fi
-  fs_mkdir_p "$(dirname -- "$dest")"
-  gpg --dearmor <"$src" >"$dest"
-  chmod 0644 "$dest"
+  log_command npm install --global --prefix /usr/local --no-fund --no-audit --loglevel=error "$@" </dev/null
 }

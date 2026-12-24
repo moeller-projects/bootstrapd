@@ -12,34 +12,38 @@ mod_29_pigeons_stage()
 }
 mod_29_pigeons_dependencies()
 {
-  echo "20-users"
+  echo "30-security"
 }
-
-_install_pigeons()
+mod_29_pigeons_config_keys()
 {
-  bootstrap_action_confirm "install Pigeons from the remote installer" 0 || return 1
-  if ((BOOTSTRAP_DRY_RUN)); then
-    log_info "would run curl -fSsL https://vorc.s3.us-east-2.amazonaws.com/pigeons-install.sh | bash"
-    return 0
-  fi
-
-  curl -fSsL https://vorc.s3.us-east-2.amazonaws.com/pigeons-install.sh | bash
+  echo "ENABLE_PIGEONS SSH_PORT"
 }
 
 mod_29_pigeons_check()
 {
-  bootstrap_config_bool ENABLE_PIGEONS || return 0
+  if ! bootstrap_config_bool ENABLE_PIGEONS; then
+    ! svc_claimed pigeons
+    return
+  fi
   command -v pigeons >/dev/null 2>&1 || return 1
-  systemctl is-active --quiet pigeons.service
+  svc_active pigeons.service
 }
 
 mod_29_pigeons_install()
 {
-  bootstrap_config_bool ENABLE_PIGEONS || return 0
+  if ! bootstrap_config_bool ENABLE_PIGEONS; then
+    local undo=""
+    if svc_active pigeons.service; then
+      undo="pigeons service install --ssh-port $SSH_PORT"
+    fi
+    svc_release pigeons "$undo" pigeons service uninstall
+    return
+  fi
 
   if ! command -v pigeons >/dev/null 2>&1; then
     log_info "installing Pigeons"
-    _install_pigeons || return 1
+    bootstrap_action_confirm "install Pigeons from the vendor's installer (unpinned)" 0
+    net_run_installer https://vorc.s3.us-east-2.amazonaws.com/pigeons-install.sh
   fi
 
   if ((BOOTSTRAP_DRY_RUN)); then
@@ -47,27 +51,26 @@ mod_29_pigeons_install()
     return 0
   fi
 
-  bootstrap_action_confirm "install and enable pigeons.service" 0 || return 1
-  pigeons service install --ssh-port "${SSH_PORT:-22}"
+  bootstrap_action_confirm "install and enable pigeons.service" 1
+  ((BOOTSTRAP_ACTION_SKIPPED)) && return 0
+  if ! svc_active pigeons.service; then
+    register_rollback pigeons "pigeons service uninstall"
+    svc_claim pigeons
+  fi
+  pigeons service install --ssh-port "$SSH_PORT"
 }
 
 mod_29_pigeons_validate()
 {
   bootstrap_config_bool ENABLE_PIGEONS || return 0
-  command -v pigeons >/dev/null 2>&1 || {
-    log_error "pigeons missing"
-    return 1
-  }
-  systemctl is-active --quiet pigeons.service || {
+  svc_active pigeons.service || {
     log_error "pigeons.service not active"
     return 1
   }
-  return 0
 }
 
 mod_29_pigeons_rollback()
 {
-  if command -v pigeons >/dev/null 2>&1; then
-    pigeons service uninstall >/dev/null 2>&1 || true
-  fi
+  # The registry uninstalls the service only if this module installed it.
+  :
 }

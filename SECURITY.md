@@ -2,78 +2,75 @@
 
 ## Threat model
 
-BootstrapX is invoked as root on a server whose admin endpoint is initially `ssh root@server`. The threat is straightforward: every step that touches authentication or network exposure is a candidate for locking the operator out of their own machine.
+bootstrapd is invoked as root on a server whose admin endpoint is initially `ssh root@server`. The threat is straightforward: every step that touches authentication or network exposure is a candidate for locking the operator out of their own machine.
 
 The framework's defenses:
 
-1. **`sshd -t` before any restart.** Any change to `/etc/ssh/sshd_config` is validated by running `sshd -t`. A non-zero exit aborts the change before the service is reloaded.
-2. **Staged lockout prevention.** Stage 1 ends with root login still enabled. Stage 2 only disables root after the runner has confirmed the admin user exists, has an `authorized_keys`, has correct permissions, has working sudo, and (best effort) has logged in successfully.
-3. **Defensive sudoers.** The admin user gets passwordless sudo only from the admin group, only with a timestamp timeout (default 15 minutes), only via a fully-qualified `/etc/sudoers.d/admin` snippet that sudoers parses cleanly.
-4. **Transactional mutation.** Reversible actions register an exact inverse before mutation. Failed actions and failed module validation replay the current module transaction in reverse order.
-5. **`--safe` is the default.** `--force` must be passed explicitly to re-run modules, but it does not bypass the SSH and root-login gates.
-6. **Interactive control.** `--interactive` confirms each pending mutation. Non-reversible actions display a warning and require explicit confirmation.
-7. **Dry-run.** `--dry-run` is a hard read-only path — no `install()` ever mutates state in dry-run mode.
+1. **Staged lockout prevention.** Stage 1 leaves root login enabled. Before stage 2, the runner checks that the admin account has a key sshd accepts, permissions sshd accepts, and its own passwordless sudo. Then it looks for an SSH login by admin in the journal, or asks you to make one. `--force` does not skip this. `--non-interactive` skips only the question.
+2. **sshd is checked by effect.** Settings go to `/etc/ssh/sshd_config.d/00-bootstrapd.conf`, which sshd reads first. After `sshd -t`, the runner reads the result back with `sshd -T`, so a setting that another file overrides counts as a failure.
+3. **The port is opened before it is used.** The firewall allows `SSH_PORT` before sshd moves there, and is enabled only once sshd listens.
+4. **Failures stop.** Each module runs in its own process with `set -e` in effect. The first failing command ends the module, and its recorded changes are undone.
+5. **Transactional mutation.** Reversible actions register an exact inverse before mutation. Records are kept after success, so `rollback` works later.
+6. **Admin access is never rolled back.** The admin account, its keys, and its sudo rule survive failures and `rollback`.
+7. **Untrusted directories.** In directories that `agent` or `deploy` control, root does not follow symlinks and writes with the rights of that user. Otherwise a symlink could give them files that belong to root.
+8. **Repositories run code.** Git runs commands that a repository configures. Only admin can write to `/srv/repos`, and admin's Git refuses repositories that belong to someone else.
+9. **Private homes.** Other users cannot look into the homes of admin and deploy, so AI agents cannot read files such as `~/.env`. Debian 12 creates homes that everyone can read. Share files in `/srv` instead.
+10. **Interactive control.** `--interactive` confirms each pending mutation. Non-reversible actions display a warning and require explicit confirmation.
+11. **Dry-run.** `--dry-run` prints the plan and changes nothing, for `apply` and `rollback`.
 
-## Safe bootstrap flow
+## Who can reach SSH
 
-```
-initial state: root@server login works via password OR existing key
+sshd listens on all interfaces. The firewall decides who gets through:
 
-stage 1:
-  1. apt update && apt upgrade
-  2. install base packages (sudo, openssh-server, ca-certificates, curl, gnupg, lsb-release)
-  3. ensure admin user exists with UID >= 1000
-  4. ensure /home/<admin>/.ssh/ exists, mode 0700
-  5. install ADMIN_USER's SSH_PUBLIC_KEYS into authorized_keys, mode 0600
-  6. create /etc/sudoers.d/<admin> with passwordless sudo
-  7. validate: sshd -t
-  8. reload sshd
-  9. record state/20-users.state with status=awaiting_admin_validation
+| `SSH_ACCESS` | Firewall | Trade-off |
+|---|---|---|
+| `public` (default) | `SSH_PORT` open to everyone | Always reachable. Key login only, root login disabled, Fail2Ban active. |
+| `tailscale` | `SSH_PORT` open on `tailscale0` only | Invisible to the internet. If Tailscale breaks, you need the provider's console. |
 
-THE RUNNER PROMPTS THE OPERATOR:
+With `tailscale`, the public rule is removed only after Tailscale is connected and an SSH login through it is confirmed: by you at the prompt, or by the journal (an admin login from a tailnet address in the last day). Without that proof, SSH stays public and `validate` keeps reporting `28-tailscale`.
 
-  >>> Reconnect as the admin user in a NEW terminal before continuing.
-      ssh <ADMIN_USER>@server
-      cd <bootstrap dir>
-      sudo ./bootstrap.sh --safe
-      Press Enter ONLY AFTER you have successfully logged in.
+Binding sshd to the Tailscale address with `ListenAddress` looks similar but is fragile: the address does not exist until `tailscaled` is up, so sshd can fail to start at boot.
 
-stage 2 (next run):
-  10. verify state/20-users.state exists and admin user is authenticatable
-  11. optionally install/enroll Tailscale and/or Pigeons if enabled
-  12. write /etc/ssh/sshd_config:
-        PermitRootLogin no
-        PasswordAuthentication no
-        PubkeyAuthentication yes
-  13. sshd -t (must succeed)
-  14. reload sshd
-```
+## Who installs software
 
-If the operator does **not** confirm in step 9 and runs `--force` instead, the runner refuses: it will not disable root login without the awaiting_admin_validation state having been cleared by a successful reconnect.
+Everything runs as root, not as admin. Programs end up in root-owned directories (`/usr/bin`, `/usr/local/bin`, `/opt/fnm`, `/opt/uv`) that all users can read. No compromised user account can replace a tool that others run. Validation and `doctor` start the tools as admin (and AI tools as agent), so a tool that only root can use is reported as a failure.
+
+T3 Code is the exception: it installs into the home directory of `agent` and runs as `agent`, because the coding agents it starts get the rights of its account. `doctor` fails if it runs as root.
+
+| Source | Integrity |
+|---|---|
+| Debian, Ubuntu, Tailscale, Microsoft packages | apt signatures |
+| Microsoft's repository, for .NET only | pinned in `/etc/apt/preferences.d/bootstrapd-microsoft`, so it cannot replace distro packages |
+| fnm, uv, starship, yq | version and SHA-256 pinned in `lib/versions.sh` |
+| Node.js, Python, npm and PyPI packages | current version over HTTPS, not pinned |
+| Ollama, Pigeons (both off by default) | vendor install script run as root, not pinned |
+| T3 Code (off by default) | vendor install script run as agent, not pinned; updates itself |
 
 ## SSH hardening baseline
-
-Hardening applied in stage 2 by default:
 
 ```
 Port <SSH_PORT>
 PermitRootLogin no
+DenyUsers <AGENT_USER> <DEPLOY_USER, unless DEPLOY_SSH_ENABLED> <former ones>
 PasswordAuthentication no
 PubkeyAuthentication yes
-ChallengeResponseAuthentication no
 KbdInteractiveAuthentication no
 PermitEmptyPasswords no
 X11Forwarding no
 AllowAgentForwarding yes
 AllowTcpForwarding yes
-MaxAuthTries 3
 LoginGraceTime 30
 ClientAliveInterval 300
 ClientAliveCountMax 2
+UsePAM yes
 ```
 
-The framework writes these values through `ensure_line` so an operator who customizes any line is preserved across re-runs.
+These values win over the rest of the sshd configuration. `MaxAuthTries` is left alone, because every key in your ssh-agent counts as a try: a low limit locks out people with several keys. Settings that are not in this list can be added in another file in `/etc/ssh/sshd_config.d/`.
+
+## Secrets
+
+`bootstrap.conf`, `state/`, and backups are readable by root only. Backups contain the config, including `TAILSCALE_AUTH_KEY`, and copies of system files: store them accordingly. Release tarballs contain only files tracked by git.
 
 ## Reporting a vulnerability
 
-Open a private security advisory on GitHub: <https://github.com/OWNER/bootstrapx/security/advisories/new>. Do not file a public issue.
+Open a private security advisory on GitHub: <https://github.com/moeller-projects/bootstrapd/security/advisories/new>. Do not file a public issue.

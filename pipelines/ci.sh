@@ -16,7 +16,11 @@ step "ci: tests (bats)"
 "$PIPELINES_DIR/test.sh"
 
 step "ci: doctor (smoke test)"
-"$PIPELINES_DIR/doctor.sh"
+if ((EUID == 0)); then
+  "$PIPELINES_DIR/doctor.sh"
+else
+  sudo "$PIPELINES_DIR/doctor.sh"
+fi
 
 step "ci: markdownlint"
 "$PIPELINES_DIR/lint-docs.sh"

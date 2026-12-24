@@ -1,6 +1,6 @@
 # Documentation index
 
-BootstrapX documentation lives at the repository root for shorter URLs. This `docs/` directory exists to mirror the requested layout; everything below is one click away from the root.
+bootstrapd documentation lives at the repository root for shorter URLs. This `docs/` directory exists to mirror the requested layout; everything below is one click away from the root.
 
 | Document | Location |
 |---|---|

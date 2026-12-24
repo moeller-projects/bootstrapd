@@ -8,21 +8,28 @@ permissions:
   contents: write
 
 jobs:
+  # The same checks as for a pull request, on the exact commit that is released.
+  test:
+    uses: ./.github/workflows/ci.yml
+    permissions:
+      contents: read
+
   release:
     name: Build & publish release
+    needs: test
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09  # v5.1.0
         with:
           fetch-depth: 0
 
       - name: Build tarball
         run: |
           chmod +x pipelines/*.sh
-          ./pipelines/release.sh release
+          RELEASE_TAG="$GITHUB_REF_NAME" ./pipelines/release.sh release
 
       - name: Create GitHub release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@b8fc24e13ab96efed5a0dd7ec0e96411a26065e3  # v3.1.0
         with:
           files: |
             release/*.tar.gz

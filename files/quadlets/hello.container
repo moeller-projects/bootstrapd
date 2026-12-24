@@ -1,19 +1,25 @@
-# Example Quadlet: hello.container
-# Copy to ~/.config/containers/systemd/ on the admin user to activate.
-# `systemctl --user status hello` afterwards.
+# Example Quadlet: a web server that runs as a service of the admin user.
+#
+#   mkdir -p ~/.config/containers/systemd
+#   cp /usr/share/bootstrapd/quadlets/examples/hello.container ~/.config/containers/systemd/
+#   systemctl --user daemon-reload
+#   systemctl --user start hello
+#   curl http://127.0.0.1:8080
+#
+# It starts again after a reboot. To remove it, stop it and delete the copy.
 
 [Unit]
-Description=A trivial hello-world container (Quadlet example)
-After=network-online.target
+Description=Example web server (Quadlet)
 
 [Container]
-Image=docker.io/library/hello-world
-AutoUpdate=registry
-PublishPort=8080:80
+Image=docker.io/library/nginx:alpine
+# Only this server can reach it. "8080:80" would listen on every address.
+PublishPort=127.0.0.1:8080:80
 
 [Service]
-Restart=always
-RestartSec=10
+Restart=on-failure
+# The first start downloads the image.
+TimeoutStartSec=300
 
 [Install]
 WantedBy=default.target

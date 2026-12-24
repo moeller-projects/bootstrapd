@@ -1,17 +1,16 @@
 #!/usr/bin/env bash
-# BootstrapX — main entry point.
+# bootstrapd — main entry point.
 # See README.md, ARCHITECTURE.md.
 set -Eeuo pipefail
 
-BOOTSTRAP_VERSION="0.2.0"
 BOOTSTRAP_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 export BOOTSTRAP_ROOT
+BOOTSTRAP_VERSION="$(<"$BOOTSTRAP_ROOT/VERSION")"
 
 # Locations
 export BOOTSTRAP_LIB="$BOOTSTRAP_ROOT/lib"
 export BOOTSTRAP_MODULES="$BOOTSTRAP_ROOT/modules"
 export BOOTSTRAP_STATE="$BOOTSTRAP_ROOT/state"
-export BOOTSTRAP_TEMPLATES="$BOOTSTRAP_ROOT/templates"
 export BOOTSTRAP_FILES="$BOOTSTRAP_ROOT/files"
 export BOOTSTRAP_CONFIG="${BOOTSTRAP_CONFIG:-$BOOTSTRAP_ROOT/bootstrap.conf}"
 export BOOTSTRAP_LOG_FORMAT="${BOOTSTRAP_LOG_FORMAT:-text}"
@@ -21,6 +20,7 @@ export BOOTSTRAP_LOG_FORMAT="${BOOTSTRAP_LOG_FORMAT:-text}"
 export BOOTSTRAP_CMD="apply"
 export BOOTSTRAP_DRY_RUN=0
 export BOOTSTRAP_FORCE=0
+export BOOTSTRAP_UPGRADE=0
 export BOOTSTRAP_SAFE=1
 export BOOTSTRAP_VERBOSE=0
 export BOOTSTRAP_DEBUG=0
@@ -31,40 +31,16 @@ export BOOTSTRAP_STAGE=""
 export BOOTSTRAP_CMD_ARGS=()
 export DOCTOR_JSON_OUTPUT=0
 
-# Load libraries in dependency order.
-# shellcheck source=lib/system.sh
-. "$BOOTSTRAP_LIB/system.sh"
-# shellcheck source=lib/log.sh
-. "$BOOTSTRAP_LIB/log.sh"
-# shellcheck source=lib/fs.sh
-. "$BOOTSTRAP_LIB/fs.sh"
-# shellcheck source=lib/network.sh
-. "$BOOTSTRAP_LIB/network.sh"
-# shellcheck source=lib/packages.sh
-. "$BOOTSTRAP_LIB/packages.sh"
-# shellcheck source=lib/users.sh
-. "$BOOTSTRAP_LIB/users.sh"
-# shellcheck source=lib/services.sh
-. "$BOOTSTRAP_LIB/services.sh"
-# shellcheck source=lib/templates.sh
-. "$BOOTSTRAP_LIB/templates.sh"
-# shellcheck source=lib/rollback.sh
-. "$BOOTSTRAP_LIB/rollback.sh"
-# shellcheck source=lib/config.sh
-. "$BOOTSTRAP_LIB/config.sh"
-# shellcheck source=lib/ensure.sh
-. "$BOOTSTRAP_LIB/ensure.sh"
-# shellcheck source=lib/doctor.sh
-. "$BOOTSTRAP_LIB/doctor.sh"
-# shellcheck source=lib/runner.sh
-. "$BOOTSTRAP_LIB/runner.sh"
+# shellcheck source=lib/load.sh
+. "$BOOTSTRAP_LIB/load.sh"
 
-trap 'log_error "failed at line $LINENO: ${BASH_COMMAND:-?}"' ERR
+# Functions that return an error have already explained it.
+trap '[[ "$BASH_COMMAND" == return* ]] || log_error "failed at line $LINENO: ${BASH_COMMAND:-?}"' ERR
 
 usage()
 {
   cat <<EOF
-BootstrapX v${BOOTSTRAP_VERSION}
+bootstrapd v${BOOTSTRAP_VERSION}
 
 Usage:
   bootstrap.sh <command> [options]
@@ -73,26 +49,28 @@ Commands:
   apply                  Reconcile the system to the desired state in bootstrap.conf
   validate               Verify modules and config without applying
   status                 Show the recorded state of every module
-  doctor                 Run the full diagnostic suite (Markdown + JSON)
-  update                 Pull the latest framework and re-apply
-  backup [DIR]           Snapshot the state directory to DIR (default ./backups)
+  doctor                 Run the diagnostic suite; exits 1 if a check fails
+  update                 Pull the latest framework, re-apply, and upgrade software
+  backup [DIR]           Snapshot state and config to DIR (default ./backups)
   restore SNAPSHOT       Restore state from a snapshot tarball
-  rollback [MODULE]      Roll back changes; with MODULE, only that module
+  rollback [MODULE]      Undo recorded changes; with MODULE, only that module's
   clean                  Remove transient state (logs, plan files); keep backups
   version                Print version and exit
   help                   Show this message
 
-Options (apply/validate/status/update):
+Options:
   --safe                 Default safety mode (also default)
-  --force                Re-run modules; safety gates still apply
+  --force                Re-run every module; safety gates still apply
+  --upgrade              With apply: also upgrade installed packages and tools
   --dry-run              Plan and report without mutating
   --interactive          Confirm each state-changing action
-  --non-interactive, -y  Assume "yes" to prompts
-  --verbose, -v          Increase log verbosity
+  --non-interactive, -y  Never prompt; automatic safety checks still apply
+  --verbose, -v          Show every change on the terminal
   --debug                Maximum verbosity (implies --verbose)
   --config FILE          Path to bootstrap.conf (default: ./bootstrap.conf)
   --only MODULE          Run only the named module (e.g. 20-users)
   --stage N              Run only modules whose stage() returns N
+  --json                 With doctor: also write state/doctor.json
 
 Examples:
   sudo ./bootstrap.sh apply
@@ -100,22 +78,33 @@ Examples:
   sudo ./bootstrap.sh status
   sudo ./bootstrap.sh doctor --json
   sudo ./bootstrap.sh backup /var/backups
-  sudo ./bootstrap.sh restore /var/backups/bootstrapx-20260710.tgz
+  sudo ./bootstrap.sh restore /var/backups/bootstrapd-20260710.tgz
 EOF
 }
 
 parse_args()
 {
   BOOTSTRAP_CMD="apply"
+  # `update` hands these on to the freshly pulled version.
+  BOOTSTRAP_APPLY_FLAGS=()
   while (($#)); do
     case "$1" in
-      --dry-run) BOOTSTRAP_DRY_RUN=1 ;;
-      --force)
-        BOOTSTRAP_FORCE=1
+      --config | --only | --stage)
+        (($# >= 2)) || die "$1 needs a value"
+        BOOTSTRAP_APPLY_FLAGS+=("$1" "$2")
         ;;
+      --dry-run | --force | --upgrade | --safe | --interactive | --non-interactive | -y | --debug | --verbose | -v)
+        BOOTSTRAP_APPLY_FLAGS+=("$1")
+        ;;
+    esac
+    case "$1" in
+      --dry-run) BOOTSTRAP_DRY_RUN=1 ;;
+      --force) BOOTSTRAP_FORCE=1 ;;
+      --upgrade) BOOTSTRAP_UPGRADE=1 ;;
       --safe) BOOTSTRAP_SAFE=1 ;;
       --interactive) BOOTSTRAP_INTERACTIVE=1 ;;
       --non-interactive | -y) BOOTSTRAP_NON_INTERACTIVE=1 ;;
+      --verbose | -v) BOOTSTRAP_VERBOSE=1 ;;
       --debug)
         BOOTSTRAP_DEBUG=1
         BOOTSTRAP_VERBOSE=1
@@ -123,6 +112,7 @@ parse_args()
       --config)
         shift
         BOOTSTRAP_CONFIG="$1"
+        [[ -r "$BOOTSTRAP_CONFIG" ]] || die "config file not readable: $BOOTSTRAP_CONFIG"
         ;;
       --only)
         shift
@@ -133,9 +123,10 @@ parse_args()
         BOOTSTRAP_STAGE="$1"
         ;;
       --json) DOCTOR_JSON_OUTPUT=1 ;;
-      apply | validate | status | doctor | update | backup | restore | rollback | clean | version | help | -h | --help)
-        BOOTSTRAP_CMD="${1#--}"
-        BOOTSTRAP_CMD="${BOOTSTRAP_CMD#-}"
+      -h | --help) BOOTSTRAP_CMD="help" ;;
+      --version) BOOTSTRAP_CMD="version" ;;
+      apply | validate | status | doctor | update | backup | restore | rollback | clean | version | help)
+        BOOTSTRAP_CMD="$1"
         ;;
       -*) die "unknown flag: $1 (try --help)" ;;
       *) BOOTSTRAP_CMD_ARGS+=("$1") ;;
@@ -143,6 +134,10 @@ parse_args()
     shift
   done
 
+  case "$BOOTSTRAP_CMD" in
+    backup | restore | rollback) ;;
+    *) ((${#BOOTSTRAP_CMD_ARGS[@]} == 0)) || die "unexpected argument: ${BOOTSTRAP_CMD_ARGS[0]} (try --help)" ;;
+  esac
   if ((BOOTSTRAP_INTERACTIVE && BOOTSTRAP_NON_INTERACTIVE)); then
     die "--interactive and --non-interactive cannot be used together"
   fi
@@ -153,12 +148,17 @@ parse_args()
 main_apply()
 {
   bootstrap_log_init
-  if ((BOOTSTRAP_INTERACTIVE)) && [[ ! -t 0 ]]; then
-    die "--interactive requires a terminal on stdin"
+  if ((BOOTSTRAP_INTERACTIVE)) && [[ ! -t 0 ]] && ! {
+    : </dev/tty
+  } 2>/dev/null; then
+    die "--interactive requires a terminal"
   fi
-  log_step "BootstrapX v${BOOTSTRAP_VERSION} — apply"
+  log_step "bootstrapd v${BOOTSTRAP_VERSION} — apply"
   if ((BOOTSTRAP_DRY_RUN)); then
     log_info "DRY RUN: no changes will be made"
+  elif bootstrap_system_is_root && [[ -f "$BOOTSTRAP_CONFIG" ]]; then
+    # The file may contain TAILSCALE_AUTH_KEY.
+    chmod go-rwx -- "$BOOTSTRAP_CONFIG"
   fi
   runner_run_all
 }
@@ -167,26 +167,20 @@ main_validate()
 {
   bootstrap_log_init
   bootstrap_config_load
-  log_step "BootstrapX v${BOOTSTRAP_VERSION} — validate"
-  local ids id fn rc=0
-  ids="$(runner_discover_modules)"
-  runner_load_modules
-  if ! runner_validate_module_api; then
-    rc=1
-  fi
-  log_step "per-module check()"
-  while read -r id; do
-    [[ -z "$id" ]] && continue
-    fn="$(_module_function_name "$id" check)"
-    if declare -F -- "$fn" >/dev/null; then
-      if "$fn"; then
-        printf 'OK    %s\n' "$id"
-      else
-        printf 'NEED  %s\n' "$id"
-        rc=1
-      fi
+  bootstrap_system_require_root
+  log_step "bootstrapd v${BOOTSTRAP_VERSION} — validate"
+  local id reason rc=0
+  bootstrap_config_validate || rc=1
+  runner_plan || return 1
+  for id in "${RUNNER_ORDER[@]}"; do
+    reason="$(runner_pending_reason "$id")"
+    if [[ -z "$reason" ]]; then
+      printf 'OK    %s\n' "$id"
+    else
+      printf 'NEED  %s (%s)\n' "$id" "$reason"
+      rc=1
     fi
-  done <<<"$ids"
+  done
   return "$rc"
 }
 
@@ -194,8 +188,8 @@ main_status()
 {
   bootstrap_log_init
   bootstrap_config_load
-  log_step "BootstrapX v${BOOTSTRAP_VERSION} — status"
-  local ids f status installed_at
+  log_step "bootstrapd v${BOOTSTRAP_VERSION} — status"
+  local ids id f status installed_at
   ids="$(runner_discover_modules)"
   printf '%-22s %-22s %-25s\n' "MODULE" "STATUS" "INSTALLED_AT"
   printf -- '------------------------------------------------------------\n'
@@ -210,6 +204,7 @@ main_status()
       printf '%-22s %-22s %-25s\n' "$id" "never_run" "-"
     fi
   done <<<"$ids"
+  bootstrap_system_warn_restart
 }
 
 main_doctor()
@@ -221,49 +216,64 @@ main_doctor()
 main_update()
 {
   bootstrap_log_init
-  log_step "BootstrapX v${BOOTSTRAP_VERSION} — update"
+  log_step "bootstrapd v${BOOTSTRAP_VERSION} — update"
   if [[ -d "$BOOTSTRAP_ROOT/.git" ]]; then
     log_info "git pull in $BOOTSTRAP_ROOT"
     if ((!BOOTSTRAP_DRY_RUN)); then
-      (cd "$BOOTSTRAP_ROOT" && git pull --ff-only) ||
-        log_warn "git pull failed; continuing with current sources"
+      git -C "$BOOTSTRAP_ROOT" pull --ff-only || {
+        log_error "git pull failed; nothing was applied. To upgrade with the current version: $0 apply --upgrade"
+        exit 1
+      }
     fi
   else
     log_warn "no .git in $BOOTSTRAP_ROOT; skipping pull"
   fi
-  main_apply
+  # Start over: this process still has the old libraries loaded.
+  exec bash "$BOOTSTRAP_ROOT/bootstrap.sh" apply --upgrade "${BOOTSTRAP_APPLY_FLAGS[@]}"
 }
 
 main_backup()
 {
   bootstrap_log_init
   local dest="${BOOTSTRAP_CMD_ARGS[0]:-$BOOTSTRAP_ROOT/backups}"
-  mkdir -p "$dest"
-  local stamp out
-  stamp="$(date -u +'%Y%m%dT%H%M%SZ')"
-  out="$dest/bootstrapx-${stamp}.tgz"
+  local out
+  dest="$(realpath -m -- "$dest")"
+  out="$dest/bootstrapd-$(date -u +'%Y%m%dT%H%M%SZ').tgz"
   log_step "snapshotting state -> $out"
   if ((BOOTSTRAP_DRY_RUN)); then
     log_info "would write $out"
     return 0
   fi
-  (cd "$BOOTSTRAP_ROOT" && tar --exclude='./backups' --exclude='./state/backups' \
-    -czf "$out" state bootstrap.conf 2>/dev/null) ||
-    (cd "$BOOTSTRAP_ROOT" && tar -czf "$out" state 2>/dev/null)
+  local -a items=(state)
+  if [[ -f "$BOOTSTRAP_ROOT/bootstrap.conf" ]]; then
+    items+=(bootstrap.conf)
+  fi
+  mkdir -p -- "$dest"
+  # Snapshots hold the config and copies of system files, so only root may read
+  # them. state/backups is included because rollback needs those copies.
+  (umask 077 && tar -C "$BOOTSTRAP_ROOT" --exclude=state/.lock -czf "$out" "${items[@]}") ||
+    die "backup failed; do not use $out"
   log_success "wrote $out"
 }
 
 main_restore()
 {
   bootstrap_log_init
-  local snapshot="${BOOTSTRAP_CMD_ARGS[0]:-}"
+  local snapshot="${BOOTSTRAP_CMD_ARGS[0]:-}" entries
   [[ -n "$snapshot" ]] || die "usage: bootstrap restore <snapshot.tgz>"
   [[ -f "$snapshot" ]] || die "snapshot not found: $snapshot"
-  log_step "restoring state from $snapshot"
-  if ((!BOOTSTRAP_DRY_RUN)); then
-    tar -xzf "$snapshot" -C "$BOOTSTRAP_ROOT"
-    log_success "restored"
+  entries="$(tar -tzf "$snapshot")" || die "not a readable snapshot: $snapshot"
+  if grep -qvE '^(state(/.*)?|bootstrap\.conf)$' <<<"$entries"; then
+    die "not a bootstrapd snapshot: $snapshot"
   fi
+  log_step "restoring state from $snapshot"
+  if ((BOOTSTRAP_DRY_RUN)); then
+    log_info "would restore $(wc -l <<<"$entries") entries"
+    return 0
+  fi
+  runner_lock
+  tar -xzf "$snapshot" -C "$BOOTSTRAP_ROOT"
+  log_success "restored state and config; run apply to change the system"
 }
 
 main_rollback()
@@ -275,34 +285,19 @@ main_rollback()
 main_clean()
 {
   bootstrap_log_init
-  log_step "BootstrapX v${BOOTSTRAP_VERSION} — clean"
+  log_step "bootstrapd v${BOOTSTRAP_VERSION} — clean"
   if ((BOOTSTRAP_DRY_RUN)); then
-    log_info "would remove *.log and *.tmp under state/"
+    log_info "would remove *.log, *.log.1, and *.tmp under state/"
     return 0
   fi
   find "$BOOTSTRAP_STATE" -maxdepth 1 -type f \
-    \( -name '*.log' -o -name '*.tmp' \) -delete 2>/dev/null || true
+    \( -name '*.log' -o -name '*.log.1' -o -name '*.tmp' \) -delete 2>/dev/null || true
   log_success "cleaned"
-}
-
-confirm_admin_reconnect()
-{
-  if ((BOOTSTRAP_NON_INTERACTIVE)); then
-    log_warn "non-interactive: skipping admin-reconnect confirmation"
-    return 0
-  fi
-  printf '\n'
-  printf '>>> Reconnect as the admin user in a NEW terminal before continuing:\n'
-  printf '    ssh %s@%s\n' "${ADMIN_USER:-admin}" "$(hostname)"
-  printf '    cd %s\n' "$BOOTSTRAP_ROOT"
-  printf '    sudo ./bootstrap.sh apply --safe\n\n'
-  printf 'Press Enter ONLY AFTER you have successfully logged in: '
-  read -r _
 }
 
 main_version()
 {
-  printf 'BootstrapX %s\n' "$BOOTSTRAP_VERSION"
+  printf 'bootstrapd %s\n' "$BOOTSTRAP_VERSION"
   printf 'Bash %s\n' "$BASH_VERSION"
   printf 'Root: %s\n' "$BOOTSTRAP_ROOT"
 }

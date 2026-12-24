@@ -101,20 +101,29 @@ tool_path()
   esac
 }
 
+# fetch URL SHA256 FILE — downloads a pinned file.
+fetch()
+{
+  curl -fsSL --retry 5 "$1" -o "$3" || die "download failed: $1"
+  echo "$2  $3" | sha256sum --check --quiet - >&2 || die "wrong checksum: $1"
+}
+
 _install_shellcheck()
 {
-  local dest="$TOOLS_DIR/shellcheck"
+  local dest="$TOOLS_DIR/shellcheck" version=v0.10.0 arch sum tmp
   if [[ ! -x "$dest" ]]; then
     step "installing shellcheck into $TOOLS_DIR"
-    local tmp
+    arch="$(uname -m)"
+    case "$arch" in
+      x86_64) sum=6c881ab0698e4e6ea235245f22832860544f17ba386442fe7e9d629f8cbedf87 ;;
+      aarch64) sum=324a7e89de8fa2aed0d0c28f3dab59cf84c6d74264022c00c22af665ed1a09bb ;;
+      *) die "no pinned shellcheck for $arch" ;;
+    esac
     tmp="$(mktemp -d)"
-    if curl -fsSL "https://github.com/koalaman/shellcheck/releases/download/v0.10.0/shellcheck-v0.10.0.linux.x86_64.tar.xz" \
-      -o "$tmp/sc.tar.xz"; then
-      tar -xJf "$tmp/sc.tar.xz" -C "$tmp"
-      install -m 0755 "$tmp/shellcheck-v0.10.0/shellcheck" "$dest"
-    else
-      die "shellcheck download failed"
-    fi
+    fetch "https://github.com/koalaman/shellcheck/releases/download/$version/shellcheck-$version.linux.$arch.tar.xz" \
+      "$sum" "$tmp/sc.tar.xz"
+    tar -xJf "$tmp/sc.tar.xz" -C "$tmp"
+    install -m 0755 "$tmp/shellcheck-$version/shellcheck" "$dest"
     rm -rf "$tmp"
   fi
   printf '%s\n' "$dest"
@@ -122,36 +131,33 @@ _install_shellcheck()
 
 _install_shfmt()
 {
-  local dest="$TOOLS_DIR/shfmt"
+  local dest="$TOOLS_DIR/shfmt" version=v3.10.0 arch sum
   if [[ ! -x "$dest" ]]; then
     step "installing shfmt into $TOOLS_DIR"
-    local arch
     arch="$(uname -m)"
-    case "$arch" in x86_64) arch=amd64 ;; aarch64) arch=arm64 ;; esac
-    if ! curl -fsSL "https://github.com/mvdan/sh/releases/download/v3.10.0/shfmt_v3.10.0_linux_${arch}" \
-      -o "$dest"; then
-      die "shfmt download failed"
-    fi
-    chmod +x "$dest"
+    case "$arch" in
+      x86_64) arch=amd64 sum=1f57a384d59542f8fac5f503da1f3ea44242f46dff969569e80b524d64b71dbc ;;
+      aarch64) arch=arm64 sum=9d23013d56640e228732fd2a04a9ede0ab46bc2d764bf22a4a35fb1b14d707a8 ;;
+      *) die "no pinned shfmt for $arch" ;;
+    esac
+    fetch "https://github.com/mvdan/sh/releases/download/$version/shfmt_${version}_linux_$arch" "$sum" "$dest.part"
+    chmod 0755 "$dest.part"
+    mv -- "$dest.part" "$dest"
   fi
   printf '%s\n' "$dest"
 }
 
 _install_bats()
 {
-  local prefix="$TOOLS_DIR/bats-prefix"
+  local prefix="$TOOLS_DIR/bats-prefix" version=1.14.0 tmp
   local dest="$TOOLS_DIR/bats"
   if [[ ! -x "$prefix/bin/bats" ]]; then
     step "installing bats into $prefix"
-    local tmp
     tmp="$(mktemp -d)"
-    if curl -fsSL "https://github.com/bats-core/bats-core/archive/refs/heads/master.tar.gz" \
-      -o "$tmp/bats.tgz"; then
-      tar -xzf "$tmp/bats.tgz" -C "$tmp"
-      bash "$tmp/bats-core-master/install.sh" "$prefix" >/dev/null
-    else
-      die "bats download failed"
-    fi
+    fetch "https://github.com/bats-core/bats-core/archive/refs/tags/v$version.tar.gz" \
+      bb537b70b15b732f6d8827dd6578e3d8ce166636ce1f18ea9a074184fcce9177 "$tmp/bats.tgz"
+    tar -xzf "$tmp/bats.tgz" -C "$tmp"
+    bash "$tmp/bats-core-$version/install.sh" "$prefix" >/dev/null
     rm -rf "$tmp"
   fi
   cat >"$dest" <<EOF
@@ -173,7 +179,7 @@ _install_yamllint()
     die "pip3/python3-pip not available; install yamllint manually"
   fi
   step "installing yamllint via ${pip_cmd[*]} --user"
-  "${pip_cmd[@]}" install --user --break-system-packages --quiet yamllint || die "pip install yamllint failed"
+  "${pip_cmd[@]}" install --user --break-system-packages --quiet yamllint==1.38.0 || die "pip install yamllint failed"
   hash -r
   command -v yamllint || die "yamllint not on PATH after install"
 }
@@ -185,7 +191,7 @@ _install_markdownlint()
   if [[ ! -x "$bin" ]]; then
     step "installing markdownlint-cli into $prefix"
     mkdir -p "$prefix"
-    npm install --prefix "$prefix" markdownlint-cli >/dev/null 2>&1 || die "npm install markdownlint-cli failed"
+    npm install --prefix "$prefix" markdownlint-cli@0.50.1 >/dev/null 2>&1 || die "npm install markdownlint-cli failed"
   fi
   printf '%s\n' "$bin"
 }

@@ -24,33 +24,48 @@ _log_now()
   date -u +'%Y-%m-%dT%H:%M:%SZ'
 }
 
+_log_file()
+{
+  local level="$1"
+  shift
+  [[ -n "${BOOTSTRAP_STATE:-}" ]] || return 0
+  mkdir -p "$BOOTSTRAP_STATE"
+  printf '%s\t%s\t%s\n' "$(_log_now)" "$level" "$*" >>"$BOOTSTRAP_STATE/bootstrap.log"
+}
+
+# A closed terminal (dropped SSH session) must not abort a running change, so
+# terminal writes never fail the caller.
+_log_terminal()
+{
+  local level="$1" color="$2"
+  shift 2
+  {
+    _log_color "$color"
+    printf '%s [%s] %s\n' "$(_log_now)" "$level" "$*"
+    _log_reset
+  } 2>/dev/null || true
+}
+
 _log_emit()
 {
   local level="$1" color="$2" stream="$3"
   shift 3
-  local msg="$*"
-  local ts
-  ts="$(_log_now)"
-  # File
-  if [[ -n "${BOOTSTRAP_STATE:-}" ]]; then
-    mkdir -p "$BOOTSTRAP_STATE"
-    printf '%s\t%s\t%s\n' "$ts" "$level" "$msg" >>"$BOOTSTRAP_STATE/bootstrap.log"
-  fi
-  # Terminal
+  _log_file "$level" "$@"
   if [[ "$stream" == "stderr" ]]; then
-    _log_color "$color" >&2
-    printf '%s [%s] %s\n' "$ts" "$level" "$msg" >&2
-    _log_reset >&2
+    _log_terminal "$level" "$color" "$@" >&2
   else
-    _log_color "$color"
-    printf '%s [%s] %s\n' "$ts" "$level" "$msg"
-    _log_reset
+    _log_terminal "$level" "$color" "$@"
   fi
 }
 
+# Always recorded in the log file. Shown on the terminal with --verbose, and in
+# --dry-run, where these messages are the plan.
 log_info()
 {
-  ((BOOTSTRAP_VERBOSE)) && _log_emit INFO "36" stdout "$@" || true
+  _log_file INFO "$@"
+  if ((BOOTSTRAP_VERBOSE || BOOTSTRAP_DRY_RUN)); then
+    _log_terminal INFO "36" "$@"
+  fi
 }
 log_warn()
 {
@@ -85,17 +100,35 @@ die()
   exit 1
 }
 
-trap_error()
+# log_command COMMAND... — runs a program that prints a lot, such as apt, and
+# keeps a copy of its output in the log file.
+log_command()
 {
-  local rc=$?
-  local cmd="${BASH_COMMAND:-?}"
-  log_error "command failed (rc=$rc): $cmd"
+  if [[ -z "${BOOTSTRAP_STATE:-}" ]]; then
+    "$@"
+    return
+  fi
+  if "$@" 2>&1 | tee -a -- "$BOOTSTRAP_STATE/bootstrap.log"; then
+    return 0
+  else
+    return "${PIPESTATUS[0]}"
+  fi
 }
+
+BOOTSTRAP_LOG_MAX_BYTES="${BOOTSTRAP_LOG_MAX_BYTES:-5000000}"
 
 bootstrap_log_init()
 {
+  local log
   if [[ -n "${BOOTSTRAP_STATE:-}" ]]; then
     mkdir -p "$BOOTSTRAP_STATE"
-    : >>"$BOOTSTRAP_STATE/bootstrap.log"
+    # Backups below this directory can contain secrets.
+    chmod 0700 "$BOOTSTRAP_STATE"
+    log="$BOOTSTRAP_STATE/bootstrap.log"
+    : >>"$log"
+    if ((!${BOOTSTRAP_DRY_RUN:-0} && $(stat -c %s -- "$log") > BOOTSTRAP_LOG_MAX_BYTES)); then
+      mv -f -- "$log" "$log.1"
+      : >"$log"
+    fi
   fi
 }
