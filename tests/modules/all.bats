@@ -530,6 +530,9 @@ teardown()
   ENABLE_T3CODE=true
   present="app unit"
   _install_t3code
+  # Stopped before its port is chosen: it may have started with linger.
+  [[ "$ran" == "systemctl --user stop t3code.service " ]]
+  ran=""
   replay_rollback
   [[ "$ran" == "systemctl --user stop t3code.service " ]]
   ran="" present="app"

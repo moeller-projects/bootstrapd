@@ -55,6 +55,7 @@ After updating, the first `apply` runs every module once, because older state fi
 - Rollback no longer fails if a directory it should remove is already gone.
 - Rollback restores the content of dotfiles that are symlinks. It used to restore only the link.
 - Rollback ends the sessions of `deploy` and `agent` before it removes the accounts, which failed while they had processes.
+- Turning T3 Code on again no longer fails when it starts by itself at the same moment.
 - `state/bootstrap.log` includes the output of apt, npm, and vendor installers, which error messages refer to. It no longer grows without limit.
 - System upgrades include new kernels on Debian. They were held back when automatic updates were off.
 - The Quadlet example runs a web server. It used to start a container that ended at once, every 10 seconds. Debian 12 no longer gets it, because its Podman 4.3 does not support Quadlets.

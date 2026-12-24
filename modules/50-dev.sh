@@ -203,7 +203,7 @@ _configure_admin_npm()
 
 _t3code_running()
 {
-  user_run "$AGENT_USER" systemctl --user is-active --quiet t3code.service
+  user_run "$AGENT_USER" systemctl --user is-active --quiet t3code.service 2>/dev/null
 }
 
 _t3code_port()
@@ -279,6 +279,8 @@ _install_t3code()
     register_rollback "$AGENT_USER" "$undo"
     net_run_installer_as "$AGENT_USER" https://t3.codes/install.sh
   elif user_run "$AGENT_USER" test -e "$home/.config/systemd/user/t3code.service"; then
+    # It may be starting since linger is on. Its own port must not count as taken.
+    user_run "$AGENT_USER" systemctl --user stop t3code.service
     printf -v undo 'user_run %q systemctl --user stop t3code.service' "$AGENT_USER"
     register_rollback "$AGENT_USER" "$undo"
   else
@@ -287,6 +289,8 @@ _install_t3code()
   fi
   _configure_t3code
   user_run "$AGENT_USER" "$t3" service install </dev/null
+  # Does nothing for a service that is installed already.
+  user_run "$AGENT_USER" systemctl --user start t3code.service
   log_step "T3 Code runs as $AGENT_USER; to connect your devices: sudo -u $AGENT_USER -H env -C $home $t3 up"
 }
 
