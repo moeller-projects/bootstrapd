@@ -324,3 +324,14 @@ teardown()
     done
   done
 }
+
+@test "an apply after the first one works on a fuller disk" {
+  bootstrap_system_supported() { :; }
+  bootstrap_system_require_root() { :; }
+  net_wait_online() { :; }
+  net_dns_resolves() { :; }
+  df() { printf 'Avail\n 3G\n'; }
+  refute runner_preflight
+  runner_record_state 10-base ok
+  runner_preflight
+}

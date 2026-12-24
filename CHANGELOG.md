@@ -35,6 +35,8 @@ After updating, the first `apply` runs every module once, because older state fi
 
 ### Fixed
 - The check before root login is disabled understands wildcards in `AllowUsers`, and `DenyUsers`, `AllowGroups`, and `DenyGroups`.
+- A mistyped `TIMEZONE` or `LOCALE` is reported before the first change.
+- An `apply` after the first one needs 1 GiB of free disk space instead of 5.
 - `update` stops if `git pull` fails. It used to go on with the old version, as if it had been updated.
 - Debuggers such as `gdb` and `strace` work without root again (`kernel.yama.ptrace_scope` is 1 instead of 2). They still cannot attach to other running programs.
 - Automatic updates include Tailscale and Microsoft's .NET packages.

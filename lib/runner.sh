@@ -396,10 +396,12 @@ runner_preflight()
       log_error "DNS resolution failed"
       return 1
     }
-  local disk
+  # The first run installs most of it. Later ones must work on a fuller disk.
+  local disk needed=5
+  [[ -z "$(runner_state_get 10-base status)" ]] || needed=1
   disk="$(df --output=avail -BG / | awk 'NR==2 {gsub("G",""); print $1}')"
-  ((disk >= 5)) || {
-    log_error "less than 5 GiB free on /"
+  ((disk >= needed)) || {
+    log_error "less than $needed GiB free on /"
     return 1
   }
   # A "1 GB" server reports a little less than 1024 MiB.

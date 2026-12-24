@@ -86,7 +86,7 @@ A working example is at [`examples/bootstrap.conf.example`](examples/bootstrap.c
 
 ## Validation pattern
 
-`apply` checks every value in `lib/config.sh` before it changes anything: user names, port, versions, and each SSH key. Unknown keys log a warning and have no effect. Empty values fall back to the default.
+`apply` checks the values in `lib/config.sh` before it changes anything: user names, port, time zone, locale, versions, and each SSH key. Unknown keys log a warning and have no effect. Empty values fall back to the default.
 
 The file is sourced by Bash as root, so values with spaces need quotes. `apply` makes it readable by root only, because it can contain `TAILSCALE_AUTH_KEY`.
 

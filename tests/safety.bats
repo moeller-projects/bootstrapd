@@ -474,13 +474,22 @@ EOM
   [[ "$status" -eq 0 && "$output" == *"ENABLE_DOKCER"* ]]
 }
 
+@test "valid time zones and locales are accepted" {
+  local value
+  for value in TIMEZONE=Etc/GMT+5 TIMEZONE=America/Argentina/Buenos_Aires LOCALE=C.UTF-8 LOCALE=de_DE.UTF-8; do
+    export "${value?}"
+    bootstrap_config_validate
+  done
+}
+
 @test "invalid config values are rejected" {
   local bad
   for bad in SSH_PORT=0 SSH_PORT=70000 SSH_ACCESS=vpn ADMIN_USER=root DEPLOY_USER=admin NODE_VERSION=lts \
+    TIMEZONE=Europe/Berlni TIMEZONE=../passwd LOCALE=de_DE LOCALE=xx_XX.UTF-8 \
     ENABLE_T3CODE=ture ENABLE_MONITORING=trueENABLE_T3CODE=true; do
     echo "$bad" >"$BOOTSTRAP_CONFIG"
     (
-      unset SSH_PORT SSH_ACCESS ADMIN_USER DEPLOY_USER NODE_VERSION ENABLE_T3CODE ENABLE_MONITORING
+      unset SSH_PORT SSH_ACCESS ADMIN_USER DEPLOY_USER NODE_VERSION TIMEZONE LOCALE ENABLE_T3CODE ENABLE_MONITORING
       bootstrap_config_load
       refute bootstrap_config_validate 2>/dev/null
     )

@@ -128,6 +128,18 @@ bootstrap_config_validate()
     log_warn "ENABLE_T3CODE has no coding agent to work with; also set ENABLE_CLAUDE, ENABLE_CODEX, or ENABLE_PI"
   fi
   [[ "$HOSTNAME" =~ ^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$ ]] || _config_invalid "HOSTNAME is not valid: $HOSTNAME"
+  # Without these files (a minimal image), 10-base installs them first.
+  local zones=/usr/share/zoneinfo locales=/usr/share/i18n/SUPPORTED
+  if [[ ! "$TIMEZONE" =~ ^[A-Za-z0-9+_-]+(/[A-Za-z0-9+_-]+)*$ ]] ||
+    [[ -d "$zones" && ! -f "$zones/$TIMEZONE" ]]; then
+    _config_invalid "TIMEZONE is not a known time zone, such as Europe/Berlin: $TIMEZONE"
+  fi
+  if [[ ! "$LOCALE" =~ ^[A-Za-z_]+\.UTF-8(@[a-z]+)?$ ]] ||
+    {
+      [[ "$LOCALE" != C.UTF-8 && -f "$locales" ]] && ! grep -qxF -- "$LOCALE UTF-8" "$locales"
+    }; then
+    _config_invalid "LOCALE is not a known UTF-8 locale, such as en_US.UTF-8: $LOCALE"
+  fi
   [[ "$SRV_ROOT" =~ ^/[A-Za-z0-9._/-]*[A-Za-z0-9]$ ]] || _config_invalid "SRV_ROOT must be an absolute path: $SRV_ROOT"
   [[ "$NODE_VERSION" =~ ^[0-9]+$ ]] || _config_invalid "NODE_VERSION must be a major version: $NODE_VERSION"
   [[ "$DOTNET_CHANNEL" =~ ^[0-9]+\.[0-9]+$ ]] || _config_invalid "DOTNET_CHANNEL must look like 10.0: $DOTNET_CHANNEL"
