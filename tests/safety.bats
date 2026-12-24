@@ -302,6 +302,29 @@ EOM
   [[ "$(cat "$TEST_TMPDIR/conf")" == "second" ]]
 }
 
+@test "a failed rollback step is kept, with older ones of the same target, and can be retried" {
+  register_rollback a 'echo a1 >>"$TEST_TMPDIR/undone"'
+  register_rollback b 'echo b >>"$TEST_TMPDIR/undone"'
+  register_rollback a '[[ -e "$TEST_TMPDIR/fixed" ]] && echo a2 >>"$TEST_TMPDIR/undone"'
+  refute replay_rollback
+  [[ "$(cat "$TEST_TMPDIR/undone")" == "b" ]]
+  touch "$TEST_TMPDIR/fixed"
+  replay_rollback
+  [[ "$(cat "$TEST_TMPDIR/undone")" == $'b\na2\na1' ]]
+  [[ ! -e "$BOOTSTRAP_STATE/rollback.tsv" ]]
+}
+
+@test "a failed module rollback can be retried through the runner" {
+  make_module 10-a <<'EOM'
+mod_10_a_install() { register_rollback thing 'test -e "$BOOTSTRAP_ROOT/fixed" && touch "$BOOTSTRAP_ROOT/undone"'; }
+EOM
+  runner_run_all
+  refute runner_rollback_all 10-a
+  touch "$TEST_TMPDIR/fixed"
+  runner_rollback_all 10-a
+  [[ -e "$TEST_TMPDIR/undone" ]]
+}
+
 # --- reconciliation and selection ---
 
 @test "apply --dry-run changes nothing and records nothing" {

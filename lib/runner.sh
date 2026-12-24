@@ -278,7 +278,7 @@ runner_run_module()
   for phase in install validate; do
     if ! runner_exec "$id" "$phase"; then
       log_error "$id $phase failed; undoing its changes"
-      bootstrap_transaction_abort || log_warn "$id: some changes could not be undone"
+      bootstrap_transaction_abort || log_warn "$id: some changes could not be undone; to retry: rollback $id"
       runner_exec "$id" rollback || log_warn "$id rollback hook failed"
       runner_record_state "$id" failed
       return 1
@@ -494,6 +494,7 @@ runner_rollback_all()
     log_done "rollback complete"
   else
     log_error "rollback finished with errors; see $BOOTSTRAP_STATE/bootstrap.log"
+    log_error "the failed steps are kept: fix the cause and run rollback again"
   fi
   return "$rc"
 }

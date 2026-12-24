@@ -122,7 +122,7 @@ Examples:
 
 Each module has a transaction. Registered actions replay in reverse order when an action or validation fails. Existing resources restore their exact prior state; newly created resources register a removal inverse. A successful validation commits the transaction. Its records stay in `state/rollback.tsv`, each with the exact backup it restores.
 
-`./bootstrap.sh rollback MODULE` replays that module's records, newest first, then calls its `rollback()` and deletes its state file. `./bootstrap.sh rollback` does this for every module, dependents first. `20-users` drops the records for the admin account, so rollback cannot lock the operator out.
+`./bootstrap.sh rollback MODULE` replays that module's records, newest first, then calls its `rollback()` and deletes its state file. `./bootstrap.sh rollback` does this for every module, dependents first. Steps that fail are kept, along with older steps for the same target, so running rollback again can finish them. `20-users` drops the records for the admin account, so rollback cannot lock the operator out.
 
 ## State
 

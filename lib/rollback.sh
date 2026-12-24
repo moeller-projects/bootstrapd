@@ -119,6 +119,8 @@ register_rollback()
 # replay_rollback [TRANSACTION_OR_MODULE]
 # Replays matching records newest first and then forgets them. Without a
 # selector, every record is replayed, including those made outside a module.
+# Records of a failed step stay for the next attempt, and so do older ones of the
+# same target, because they only work after it.
 replay_rollback()
 {
   local selector="${1:-}"
@@ -126,8 +128,10 @@ replay_rollback()
 
   local -a lines=()
   mapfile -t lines < <(tac -- "$_ROLLBACK_REGISTRY")
-  local line a b c d target cmd bk failed=0
-  for line in "${lines[@]}"; do
+  local line a b c d target cmd bk failed=0 i
+  local -A blocked=() done_lines=()
+  for i in "${!lines[@]}"; do
+    line="${lines[i]}"
     IFS=$'\t' read -r a b c d <<<"$line"
     [[ -n "$a" ]] || continue
     if [[ -n "$d" ]]; then
@@ -149,33 +153,30 @@ replay_rollback()
       log_info "would roll back $target: $cmd"
       continue
     fi
+    if [[ -n "${blocked[$target]:-}" ]]; then
+      log_warn "keeping an older rollback step for later: $target"
+      continue
+    fi
     log_info "rolling back: $target"
-    if ! eval "$cmd" </dev/null; then
+    if eval "$cmd" </dev/null; then
+      done_lines[$i]=1
+    else
       log_warn "rollback step failed (continuing): $target"
+      blocked[$target]=1
       failed=1
     fi
   done
 
   if ((!BOOTSTRAP_DRY_RUN)); then
-    if [[ -n "$selector" ]]; then
-      bootstrap_transaction_clear "$selector"
-    else
-      bootstrap_rollback_clear
-    fi
+    local tmp
+    tmp="$(mktemp "${_ROLLBACK_REGISTRY}.XXXXXX")"
+    for ((i = ${#lines[@]} - 1; i >= 0; i--)); do
+      [[ -n "${done_lines[$i]:-}" ]] || printf '%s\n' "${lines[i]}"
+    done >"$tmp"
+    mv -f -- "$tmp" "$_ROLLBACK_REGISTRY"
+    [[ -s "$_ROLLBACK_REGISTRY" ]] || bootstrap_rollback_clear
   fi
   return "$failed"
-}
-
-# bootstrap_transaction_clear [TRANSACTION_OR_MODULE]
-bootstrap_transaction_clear()
-{
-  local selector="${1:-${BOOTSTRAP_TRANSACTION:-}}"
-  [[ -n "$selector" && -f "$_ROLLBACK_REGISTRY" ]] || return 0
-  local tmp
-  tmp="$(mktemp "${_ROLLBACK_REGISTRY}.XXXXXX")"
-  awk -F '\t' -v s="$selector" '!(NF > 3 && ($1 == s || index($1, s ".") == 1))' \
-    "$_ROLLBACK_REGISTRY" >"$tmp"
-  mv -f -- "$tmp" "$_ROLLBACK_REGISTRY"
 }
 
 # Ends the transaction but keeps its records for a later `rollback`.
