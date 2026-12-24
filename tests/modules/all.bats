@@ -543,7 +543,7 @@ teardown()
   user_home() { echo /home/agent; }
   ensure_package() { :; }
   ensure_linger() { :; }
-  svc_active() { :; }
+  user_run_managed() { user_run "$@"; }
   net_port_listening() { return 1; }
   id() { echo 4242; }
   sleep() { :; }

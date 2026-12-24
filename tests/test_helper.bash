@@ -21,6 +21,20 @@ setup_sandbox()
   export BOOTSTRAP_STAGE="" BOOTSTRAP_ONLY="" BOOTSTRAP_TRANSACTION=""
   . "$BOOTSTRAP_LIB/load.sh"
   bootstrap_config_load
+  _block_system_commands
+}
+
+# Unit tests may run as root on a real server. A test that needs one of these
+# commands defines its own; one that forgets to fails instead of changing the
+# machine. Exported, so that it also holds for modules, which run in a new shell.
+_block_system_commands()
+{
+  local cmd
+  for cmd in loginctl systemctl hostnamectl update-locale ufw apt-get dpkg npm \
+    useradd userdel usermod groupadd gpasswd passwd pkill; do
+    eval "$cmd() { echo \"unit test reached the real command: $cmd \$*\" >&2; return 1; }"
+    export -f "${cmd?}"
+  done
 }
 
 teardown_sandbox()
