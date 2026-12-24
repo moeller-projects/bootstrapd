@@ -78,6 +78,18 @@ ssh_public_rules()
   done
 }
 
+# _require_ssh_rule RULE — adds RULE and makes sure that it is there. In interactive
+# mode the operator can skip it, and going on without it would close SSH.
+_require_ssh_rule()
+{
+  ensure_ufw_rule "$1" || return 1
+  ((BOOTSTRAP_DRY_RUN)) && return 0
+  ufw_has_rule "$1" || {
+    log_error "the firewall needs the rule '$1' to keep SSH reachable; not continuing without it"
+    return 1
+  }
+}
+
 # ensure_ssh_open OLD_PORT — opens SSH_PORT without closing anything. SSH that
 # was already limited to the tailnet on OLD_PORT stays limited.
 ensure_ssh_open()
@@ -85,10 +97,10 @@ ensure_ssh_open()
   local old="${1:-$SSH_PORT}"
   if [[ "$SSH_ACCESS" == "tailscale" ]] && ufw_has_rule "$(_ssh_private_rule "$old")" &&
     [[ -z "$(ssh_public_rules "$old")" ]]; then
-    ensure_ufw_rule "$(_ssh_private_rule "$SSH_PORT")"
+    _require_ssh_rule "$(_ssh_private_rule "$SSH_PORT")"
     return
   fi
-  ensure_ufw_rule "allow ${SSH_PORT}/tcp"
+  _require_ssh_rule "allow ${SSH_PORT}/tcp"
 }
 
 # ensure_ssh_access — applies SSH_ACCESS. Closes the public port only when
@@ -107,7 +119,7 @@ ensure_ssh_access()
     log_warn "SSH_ACCESS=tailscale: Tailscale is not connected, so SSH stays public for now"
     return 0
   fi
-  ensure_ufw_rule "$(_ssh_private_rule "$SSH_PORT")" || return 1
+  _require_ssh_rule "$(_ssh_private_rule "$SSH_PORT")" || return 1
   if ! _confirm_tailscale_ssh; then
     log_warn "SSH stays public; log in over Tailscale once, then run apply again"
     return 0

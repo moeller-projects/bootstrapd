@@ -212,6 +212,27 @@ teardown()
   ufw_has_rule "allow 22/tcp"
 }
 
+@test "skipping the SSH firewall rule stops before the firewall can close SSH" {
+  local FAKE_RULES=""
+  ufw_has_rule() { grep -qxF "ufw $1" <<<"$FAKE_RULES"; }
+  ufw() { FAKE_RULES+="ufw $*"$'\n'; }
+  BOOTSTRAP_INTERACTIVE=1 BOOTSTRAP_NON_INTERACTIVE=0 BOOTSTRAP_ACTION_INPUT=9
+  exec 9<<<"s"
+  refute ensure_ssh_open 22
+  # Neither may the private rule be skipped before the public one goes.
+  FAKE_RULES=$'ufw allow 22/tcp\n'
+  SSH_ACCESS=tailscale
+  tailscale_connected() { return 0; }
+  tailscale_login_seen() { return 0; }
+  exec 9<<<"s"
+  refute ensure_ssh_access
+  ufw_has_rule "allow 22/tcp"
+  exec 9<<<"y"
+  SSH_ACCESS=public FAKE_RULES=""
+  ensure_ssh_open 22
+  exec 9<&-
+}
+
 @test "50-dev: T3 Code is off by default and never runs as root or admin" {
   local ran=""
   net_run_installer_as() { ran+="installer:$1 "; }
