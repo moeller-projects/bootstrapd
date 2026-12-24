@@ -265,6 +265,56 @@ user_can_sudo()
   sudo -n -u "$1" -- sudo -n true >/dev/null 2>&1
 }
 
+# _sshd_list_matches PATTERNS NAME... — true if a pattern matches one of the
+# names. As in sshd, * and ? are wildcards, and a match with !PATTERN decides
+# against the list.
+_sshd_list_matches()
+{
+  local pattern name found=1
+  local -a patterns
+  read -ra patterns <<<"${1//$'\n'/ }"
+  shift
+  for pattern in "${patterns[@]}"; do
+    for name in "$@"; do
+      # shellcheck disable=SC2053  # the pattern is meant to be one
+      if [[ "$pattern" == !* ]]; then
+        [[ "$name" != ${pattern#!} ]] || return 1
+      elif [[ "$name" == $pattern ]]; then
+        found=0
+      fi
+    done
+  done
+  return "$found"
+}
+
+# _sshd_lists_admit USER — reads `sshd -T` output and fails if DenyUsers,
+# AllowUsers, DenyGroups, or AllowGroups keep USER out. An entry for certain
+# hosts (USER@HOST) may let the user in, so it counts for AllowUsers only.
+_sshd_lists_admit()
+{
+  local user="$1" effective directive list rc=0
+  local -a names
+  effective="$(cat)"
+  for directive in DenyUsers AllowUsers DenyGroups AllowGroups; do
+    list="$(sed -n "s/^${directive,,} //p" <<<"$effective")"
+    [[ -n "$list" ]] || continue
+    case "$directive" in
+      *Users) names=("$user") ;;
+      *) read -ra names <<<"$(id -nG -- "$user")" ;;
+    esac
+    [[ "$directive" != AllowUsers ]] || list="$(sed 's/@.*//' <<<"$list")"
+    if [[ "$directive" == Deny* ]]; then
+      ! _sshd_list_matches "$list" "${names[@]}" || rc=1
+    else
+      _sshd_list_matches "$list" "${names[@]}" || rc=1
+    fi
+    if ((rc)); then
+      log_error "admin access: $directive in the sshd config keeps $user out"
+      return 1
+    fi
+  done
+}
+
 # admin_access_check — every precondition that can be verified from here.
 admin_access_check()
 {
@@ -301,10 +351,7 @@ admin_access_check()
       log_error "admin access: sshd does not allow public keys for $admin"
       rc=1
     fi
-    if grep -q '^allowusers ' <<<"$effective" && ! grep -qE "^allowusers ${admin}(@|\$)" <<<"$effective"; then
-      log_error "admin access: AllowUsers in the sshd config excludes $admin"
-      rc=1
-    fi
+    _sshd_lists_admit "$admin" <<<"$effective" || rc=1
   fi
   return "$rc"
 }

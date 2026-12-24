@@ -135,6 +135,23 @@ EOM
   [[ -z "$(installed)" ]]
 }
 
+@test "the admin check understands sshd's user and group lists" {
+  id() { echo "admin sudo"; }
+  admits() { _sshd_lists_admit admin <<<"$1"; }
+  admits $'port 22'
+  admits $'allowusers deploy\nallowusers admin'
+  admits $'allowusers adm*'
+  admits $'allowusers admin@192.0.2.*'
+  admits $'denyusers agent\ndenyusers deploy'
+  admits $'allowgroups ssh\nallowgroups sudo'
+  refute admits $'allowusers deploy'
+  refute admits $'allowusers admin2'
+  refute admits $'denyusers a*'
+  refute admits $'allowgroups ssh'
+  refute admits $'denygroups sudo'
+  refute admits $'allowusers admin\nallowgroups ssh'
+}
+
 @test "ssh_user_keycount counts only keys that sshd accepts" {
   mkdir -p "$TEST_TMPDIR/home/.ssh"
   user_home() { printf '%s\n' "$TEST_TMPDIR/home"; }
