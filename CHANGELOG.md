@@ -31,6 +31,7 @@ After updating, the first `apply` runs every module once, because older state fi
 - The admin user can run `npm install -g` and `fnm install` without sudo.
 
 ### Fixed
+- Automatic updates include Tailscale and Microsoft's .NET packages.
 - New versions of fnm, uv, starship, and yq in `lib/versions.sh` reach servers that already have an older one.
 - Containers that root runs have network access on Debian 13, where UFW blocked it, and keep it when `30-security` runs again or settings in `/etc/sysctl.d` are reloaded.
 - Rollback of `50-dev` no longer uninstalls a T3 Code that was there before.

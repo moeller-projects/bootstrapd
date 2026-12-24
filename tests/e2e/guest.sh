@@ -129,6 +129,8 @@ verify()
   check "deploy may not stop services" not deploy_may systemctl stop caddy
   check "caddy answers locally" curl -fsS -o /dev/null http://127.0.0.1
   check "Microsoft's repository replaces no distro package" test -z "$(microsoft_replacements)"
+  check "automatic updates cover the added repositories" test \
+    "$(unattended-upgrade --dry-run --debug 2>&1 | grep -i 'allowed origins' | grep -oE 'origin=(Tailscale|microsoft-\*)' | sort -u | wc -l)" = 2
   check "no failed units" test -z "$(systemctl --failed --plain --no-legend | grep -v cloud-init)"
 }
 

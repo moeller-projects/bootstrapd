@@ -73,7 +73,7 @@ A working example is at [`examples/bootstrap.conf.example`](examples/bootstrap.c
 |---|---|---|---|
 | `ENABLE_FAIL2BAN` | bool | `true` | Install and enable fail2ban. |
 | `ENABLE_APPARMOR` | bool | `true` | Enable AppArmor profiles. |
-| `ENABLE_AUTO_UPDATES` | bool | `true` | `unattended-upgrades` for security patches. |
+| `ENABLE_AUTO_UPDATES` | bool | `true` | `unattended-upgrades` for security patches, Tailscale, and Microsoft's .NET packages. |
 | `ENABLE_MONITORING` | bool | `true` | btop, smartmontools, vnstat, etc. |
 | `ENABLE_CADDY` | bool | `false` | Install and start Caddy. The firewall stays closed: `sudo ufw allow 80,443/tcp`. |
 

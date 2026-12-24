@@ -69,13 +69,22 @@ mod_10_base_install()
   ensure_locale "$LOCALE"
 
   if bootstrap_config_bool ENABLE_AUTO_UPDATES; then
-    # Which updates qualify stays with the distro's 50unattended-upgrades,
-    # which covers security updates on Debian and Ubuntu.
+    # Which distro updates qualify stays with 50unattended-upgrades, which
+    # covers security updates on Debian and Ubuntu.
     ensure_file /etc/apt/apt.conf.d/20auto-upgrades \
       'APT::Periodic::Update-Package-Lists "1";
 APT::Periodic::Unattended-Upgrade "1";
 APT::Periodic::AutocleanInterval "7";
 APT::Periodic::Download-Upgradeable-Packages "1";
+'
+    # Repositories that bootstrapd adds. apt appends this to the distro's list.
+    # The Microsoft one is pinned to .NET, see ensure_microsoft_pin.
+    ensure_file /etc/apt/apt.conf.d/52bootstrapd-unattended-upgrades \
+      '// Managed by bootstrapd.
+Unattended-Upgrade::Origins-Pattern {
+	"origin=Tailscale";
+	"origin=microsoft-*";
+};
 '
     ensure_service_enabled unattended-upgrades
   fi
