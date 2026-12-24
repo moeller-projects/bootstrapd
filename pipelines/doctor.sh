@@ -16,8 +16,9 @@ sed '/^SSH_PUBLIC_KEYS="$/,/^"$/d' examples/bootstrap.conf.example >"$tmp/bootst
 
 step "bootstrap doctor --json"
 rc=0
-./bootstrap.sh doctor --json --config "$tmp/bootstrap.conf" | tee "$tmp/report" || rc=$?
+./bootstrap.sh doctor --json --config "$tmp/bootstrap.conf" 2>&1 | tee "$tmp/report" || rc=$?
 ((rc <= 1)) || die "doctor crashed (exit $rc)"
+! grep -q 'failed at line' "$tmp/report" || die "doctor reports failed checks as a crash"
 grep -qE '^[0-9]+ checks: ' "$tmp/report" || die "doctor stopped before its summary"
 
 total="$(sed -nE 's/^([0-9]+) checks: .*/\1/p' "$tmp/report")"

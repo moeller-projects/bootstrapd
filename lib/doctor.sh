@@ -262,7 +262,7 @@ doctor_run()
     _doctor_json "$fails" "$warns" >"$BOOTSTRAP_STATE/doctor.json"
     printf 'JSON report written to %s\n' "$BOOTSTRAP_STATE/doctor.json"
   fi
-  ((fails == 0))
+  ((fails == 0)) || return 1
 }
 
 _doctor_json()
