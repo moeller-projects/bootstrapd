@@ -12,8 +12,8 @@ A working example is at [`examples/bootstrap.conf.example`](examples/bootstrap.c
 | `TIMEZONE` | IANA name | `UTC` | e.g. `Europe/Berlin`. Linked into `/etc/localtime`. |
 | `LOCALE` | locale name | `en_US.UTF-8` | Generated with `locale-gen`. |
 | `ADMIN_USER` | username | `admin` | First non-root user. Created in stage 1. If you change it, the former admin loses sudo once the new one has logged in; the account stays. |
-| `DEPLOY_USER` | username | `deploy` | Used by CI/CD. |
-| `AGENT_USER` | username | `agent` | Used by AI agents. |
+| `DEPLOY_USER` | username | `deploy` | Used by CI/CD. If you change it, the former user loses its keys, sudo, and SSH access; the account and its files stay. |
+| `AGENT_USER` | username | `agent` | Used by AI agents. If you change it, the new user takes over the files in `$SRV_ROOT/agent` and `$SRV_ROOT/models`. The former one keeps its account, but its services stop. |
 | `DEPLOY_SUDO_RESTRICTED` | bool | `true` | `true`: may only reload/restart services (not system ones or template instances such as `app@1`), `podman pull IMAGE`, and run `/usr/local/bin/deploy-*`. `false`: full sudo. |
 | `DEPLOY_SSH_ENABLED` | bool | `false` | Gives `DEPLOY_USER` the SSH keys and a login shell. `false` removes the keys again and makes sshd refuse the user. |
 | `SRV_ROOT` | path | `/srv` | Root of the shared directories. |

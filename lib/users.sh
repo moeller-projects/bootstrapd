@@ -103,7 +103,7 @@ user_run()
 ensure_linger()
 {
   local user="$1"
-  if [[ "$(loginctl show-user "$user" -p Linger --value 2>/dev/null)" == "yes" ]]; then
+  if user_lingers "$user"; then
     return 0
   fi
   log_info "enabling linger for $user"
@@ -111,6 +111,78 @@ ensure_linger()
   ((BOOTSTRAP_DRY_RUN || BOOTSTRAP_ACTION_SKIPPED)) && return 0
   register_rollback "$user" "loginctl disable-linger $user"
   loginctl enable-linger "$user"
+}
+
+# --- former service accounts ---
+# state/service-accounts lists every account that has been DEPLOY_USER or
+# AGENT_USER, so that a new name in the config does not leave the old one open.
+
+# service_account_remember NAME
+service_account_remember()
+{
+  local list="$BOOTSTRAP_STATE/service-accounts" cmd
+  if ((BOOTSTRAP_DRY_RUN)) || grep -qxF -- "$1" "$list" 2>/dev/null; then
+    return 0
+  fi
+  printf -v cmd 'service_account_forget %q' "$1"
+  register_rollback "$1" "$cmd"
+  printf '%s\n' "$1" >>"$list"
+}
+
+service_account_forget()
+{
+  local list="$BOOTSTRAP_STATE/service-accounts"
+  [[ -f "$list" ]] || return 0
+  sed -i "/^$1\$/d" "$list"
+  [[ -s "$list" ]] || rm -f -- "$list"
+}
+
+# former_service_accounts — lists the ones that exist but have no role any more.
+former_service_accounts()
+{
+  local name
+  [[ -f "$BOOTSTRAP_STATE/service-accounts" ]] || return 0
+  while IFS= read -r name; do
+    if [[ "$name" != "$ADMIN_USER" && "$name" != "$DEPLOY_USER" && "$name" != "$AGENT_USER" ]] &&
+      user_exists "$name"; then
+      printf '%s\n' "$name"
+    fi
+  done <"$BOOTSTRAP_STATE/service-accounts"
+}
+
+user_lingers()
+{
+  [[ "$(loginctl show-user "$1" -p Linger --value 2>/dev/null)" == "yes" ]]
+}
+
+# service_account_open NAME — true if it still has keys from bootstrapd, or
+# services that run without a login.
+service_account_open()
+{
+  ssh_has_managed_keys "$1" || user_lingers "$1"
+}
+
+# service_account_close NAME — removes the keys and ends sessions and user
+# services. System services that somebody runs as this user are left alone, and so
+# are the account and its files. sshd refuses it too, see 30-security.
+service_account_close()
+{
+  local user="$1" i
+  service_account_open "$user" || return 0
+  log_warn "$user is no longer DEPLOY_USER or AGENT_USER: ending its SSH access and its services. The account stays; to delete it: userdel $user"
+  ssh_remove_authorized_keys "$user"
+  bootstrap_action_confirm "end the sessions and services of $user" 1 || return 1
+  ((BOOTSTRAP_ACTION_SKIPPED || BOOTSTRAP_DRY_RUN)) && return 0
+  if user_lingers "$user"; then
+    register_rollback "$user" "loginctl enable-linger $user"
+    loginctl disable-linger "$user"
+  fi
+  loginctl terminate-user "$user" 2>/dev/null || true
+  for ((i = 0; i < 40; i++)); do
+    loginctl show-user "$user" >/dev/null 2>&1 || return 0
+    sleep 0.5
+  done
+  log_warn "$user still has a session"
 }
 
 SUDOERS_DIR="${SUDOERS_DIR:-/etc/sudoers.d}"

@@ -162,6 +162,39 @@ teardown()
   refute _auto_upgrades_on
 }
 
+@test "a former deploy or agent user stays closed" {
+  local linger=" agent " ended=""
+  user_exists() { [[ "$1" != gone ]]; }
+  user_home() { echo "$TEST_TMPDIR/$1"; }
+  id() { echo "$3"; }
+  loginctl() {
+    case "$1" in
+      show-user) [[ $# -gt 2 ]] || return 1; [[ "$linger" != *" $2 "* ]] || echo yes ;;
+      disable-linger) linger="${linger/ $2 / }" ;;
+      enable-linger) linger+="$2 " ;;
+      terminate-user) ended+="$2 " ;;
+    esac
+  }
+  mkdir -p "$TEST_TMPDIR/deploy/.ssh"
+  printf 'mine\n# BEGIN bootstrapd\nkey\n# END bootstrapd\n' >"$TEST_TMPDIR/deploy/.ssh/authorized_keys"
+  service_account_remember deploy
+  service_account_remember agent
+  service_account_remember gone
+  [[ -z "$(former_service_accounts)" ]]
+  DEPLOY_USER=ci AGENT_USER=bot
+  [[ "$(former_service_accounts)" == $'deploy\nagent' ]]
+  _sshd_dropin | grep -qx 'DenyUsers bot ci deploy agent'
+  refute _doctor_no_open_accounts
+  service_account_close deploy
+  service_account_close agent
+  service_account_close agent
+  [[ "$ended" == "deploy agent " ]]
+  _doctor_no_open_accounts
+  [[ "$(cat "$TEST_TMPDIR/deploy/.ssh/authorized_keys")" == mine ]]
+  replay_rollback
+  [[ "$linger" == *" agent "* && ! -e "$BOOTSTRAP_STATE/service-accounts" ]]
+}
+
 @test "a firewall that lets everything in is not up to date" {
   local defaults
   ufw() { printf 'Status: active\nLogging: on (low)\nDefault: %s\n' "$defaults"; }

@@ -68,11 +68,29 @@ _create_service_user()
     printf -v cmd 'user_remove_account %q' "$name"
     register_rollback "$name" "$cmd"
   fi
+  service_account_remember "$name"
   ensure_user "$name" "$home" "$shell"
   if ((!BOOTSTRAP_DRY_RUN)) && ! _password_locked "$name"; then
     bootstrap_action_confirm "lock the password of $name" 0
     passwd -l "$name" >/dev/null
   fi
+}
+
+# agent's home does not depend on its name, so a new agent user gets the files of
+# the one before, such as T3 Code and its threads.
+_hand_over_agent_files()
+{
+  local former="$1" dir undo
+  for dir in "$SRV_ROOT/agent" "$SRV_ROOT/models"; do
+    [[ -d "$dir" && -n "$(find "$dir" -user "$former" -print -quit)" ]] || continue
+    log_info "giving the files of $former in $dir to $AGENT_USER"
+    bootstrap_action_confirm "give the files of $former in $dir to $AGENT_USER" 1
+    ((BOOTSTRAP_ACTION_SKIPPED || BOOTSTRAP_DRY_RUN)) && continue
+    printf -v undo 'chown -Rh --from=%q %q -- %q' "$AGENT_USER" "$former:$(id -gn -- "$former")" "$dir"
+    register_rollback "$dir" "$undo"
+    # -h and --from: nothing that the former user links to changes hands.
+    chown -Rh --from="$former" "$AGENT_USER:$(id -gn -- "$AGENT_USER")" -- "$dir"
+  done
 }
 
 _password_locked()
@@ -100,7 +118,7 @@ _admin_fingerprint()
 
 mod_20_users_check()
 {
-  local key keys
+  local key keys user
   user_exists "$ADMIN_USER" || return 1
   user_exists "$AGENT_USER" || return 1
   user_exists "$DEPLOY_USER" || return 1
@@ -108,6 +126,9 @@ mod_20_users_check()
   if ! bootstrap_config_bool DEPLOY_SSH_ENABLED; then
     ! ssh_has_managed_keys "$DEPLOY_USER" || return 1
   fi
+  for user in $(former_service_accounts); do
+    ! service_account_open "$user" || return 1
+  done
   user_can_sudo "$ADMIN_USER" || return 1
   [[ "$(cat "$SUDOERS_DIR/$DEPLOY_USER" 2>/dev/null)" == "$(_sudoers_deploy)" ]] || return 1
   keys="$(cat -- "$(user_home "$ADMIN_USER")/.ssh/authorized_keys")" || return 1
@@ -119,6 +140,7 @@ mod_20_users_check()
 mod_20_users_install()
 {
   local -a keys=()
+  local user
   mapfile -t keys < <(ssh_configured_keys)
 
   ensure_group "$ADMIN_USER"
@@ -126,6 +148,11 @@ mod_20_users_install()
   ensure_user_in_group "$ADMIN_USER" sudo
   _create_service_user "$DEPLOY_USER" "/home/$DEPLOY_USER" "$(_deploy_shell)"
   _create_service_user "$AGENT_USER" "$SRV_ROOT/agent" /usr/sbin/nologin
+
+  for user in $(former_service_accounts); do
+    service_account_close "$user"
+    _hand_over_agent_files "$user"
+  done
 
   # agent NEVER gets SSH keys — sandbox by construction.
   if ((${#keys[@]})); then

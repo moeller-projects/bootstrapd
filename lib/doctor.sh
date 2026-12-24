@@ -92,11 +92,6 @@ _doctor_auto_updates()
   }
 }
 
-_doctor_linger()
-{
-  [[ "$(loginctl show-user "$1" -p Linger --value)" == "yes" ]]
-}
-
 _doctor_no_root_t3code()
 {
   if [[ -e /root/.config/systemd/user/t3code.service ]]; then
@@ -111,6 +106,18 @@ _doctor_no_former_admins()
   former="$(former_sudo_users)"
   [[ -z "$former" ]] || {
     echo "still have it: ${former//$'\n'/ }; run apply"
+    return 1
+  }
+}
+
+_doctor_no_open_accounts()
+{
+  local user open=""
+  for user in $(former_service_accounts); do
+    ! service_account_open "$user" || open+=" $user"
+  done
+  [[ -z "$open" ]] || {
+    echo "still open:$open; run apply"
     return 1
   }
 }
@@ -205,6 +212,7 @@ doctor_run()
   _doctor_check "$AGENT_USER password locked" _doctor_password_locked "$AGENT_USER"
   _doctor_check "$AGENT_USER has no authorized_keys" _doctor_no_keys "$AGENT_USER"
   _doctor_check "former admin users have no sudo" _doctor_no_former_admins
+  _doctor_check "former service accounts are closed" _doctor_no_open_accounts
   _doctor_check "$AGENT_USER cannot sudo" _doctor_not user_can_sudo "$AGENT_USER"
 
   _doctor_section filesystem
@@ -266,7 +274,7 @@ doctor_run()
     _doctor_check "T3 Code runs as $AGENT_USER" _doctor_as "$AGENT_USER" systemctl --user is-active t3code.service
   fi
   _doctor_check "T3 Code does not run as root" _doctor_no_root_t3code
-  _doctor_note "$AGENT_USER has linger enabled" _doctor_linger "$AGENT_USER"
+  _doctor_note "$AGENT_USER has linger enabled" user_lingers "$AGENT_USER"
 
   local fails=0 warns=0
   for entry in "${_DOCTOR_RESULTS[@]}"; do

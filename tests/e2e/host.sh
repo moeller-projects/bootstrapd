@@ -115,6 +115,14 @@ check "the new admin can log in" as ops 'sudo -n true'
 guest_user=ops
 guest admin_renamed
 unset guest_user
+guest deploy_ssh_on
+check "deploy can log in before the change" as deploy true
+guest rename_service_users
+check "the new deploy user can log in" as ci true
+check "the old one cannot" refused deploy
+check "nor open a tunnel" no_tunnel deploy
+guest service_users_renamed
+check "the interim deploy user cannot log in" no_tunnel ci
 guest move_ssh_port
 check "old SSH port is closed" refused admin
 port=$((port + 1))

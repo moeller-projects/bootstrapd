@@ -289,6 +289,25 @@ admin_renamed()
   check "the interim admin has none" not sudo -u ops sudo -n true
 }
 
+rename_service_users()
+{
+  sed -i 's/^DEPLOY_USER=.*/DEPLOY_USER=ci/; s/^AGENT_USER=.*/AGENT_USER=bot/; s/^DEPLOY_SSH_ENABLED=.*/DEPLOY_SSH_ENABLED=true/' bootstrap.conf
+  check "apply with new names for deploy and agent" ./bootstrap.sh apply -y
+  check "nothing runs as the old agent user" not pgrep -u agent
+  check "T3 Code runs only as the new one" test "$(ps -eo user=,args= | awk '/[.]t3\/runtime/ && !/awk/ {print $1}' | sort -u)" = bot
+  check "T3 Code answers on its old port" curl -fsS -o /dev/null http://127.0.0.1:3773
+  check "nothing in agent's home belongs to the old user" test -z "$(find /srv/agent /srv/models -user agent)"
+  check "the old deploy user has no sudo" not deploy_may systemctl restart caddy
+  check "doctor passes with the new names" ./bootstrap.sh doctor
+}
+
+service_users_renamed()
+{
+  sed -i 's/^DEPLOY_USER=.*/DEPLOY_USER=deploy/; s/^AGENT_USER=.*/AGENT_USER=agent/; s/^DEPLOY_SSH_ENABLED=.*/DEPLOY_SSH_ENABLED=false/' bootstrap.conf
+  check "renaming them back succeeds" ./bootstrap.sh apply -y
+  check "T3 Code runs as agent again" test "$(ps -eo user=,args= | awk '/[.]t3\/runtime/ && !/awk/ {print $1}' | sort -u)" = agent
+}
+
 move_ssh_port()
 {
   sed -i 's/^SSH_PORT=.*/SSH_PORT=2222/; s/^HOSTNAME=.*/HOSTNAME=moved/' bootstrap.conf
@@ -400,7 +419,7 @@ rollback_everything()
   # Something that deploy still runs must not keep the account alive.
   systemd-run -q --uid=deploy --unit=busy-deploy sleep 600
   check "full rollback succeeds" ./bootstrap.sh rollback
-  check "deploy and agent are gone" not getent passwd deploy agent
+  check "deploy and agent are gone" test -z "$(getent passwd deploy agent ci bot)"
   check "nothing is left to roll back" test ! -e state/rollback.tsv
   check "admin keeps sudo" as_admin 'sudo -n true'
   check "firewall is off again" grep -q inactive <(ufw status)

@@ -33,10 +33,13 @@ FAIL2BAN_JAIL=/etc/fail2ban/jail.d/bootstrapd.conf
 _sshd_dropin()
 {
   # A nologin shell alone still allows port forwarding.
-  local deny="$AGENT_USER"
+  local deny="$AGENT_USER" user
   if ! bootstrap_config_bool DEPLOY_SSH_ENABLED; then
     deny+=" $DEPLOY_USER"
   fi
+  for user in $(former_service_accounts); do
+    deny+=" $user"
+  done
   cat <<EOS
 # Managed by bootstrapd. sshd uses the first value it reads, and this file
 # sorts first. To change the port, set SSH_PORT in bootstrap.conf.
