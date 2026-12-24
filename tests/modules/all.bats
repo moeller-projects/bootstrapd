@@ -195,6 +195,25 @@ teardown()
   [[ "$linger" == *" agent "* && ! -e "$BOOTSTRAP_STATE/service-accounts" ]]
 }
 
+@test "a new agent user gets the files of the former one, and back on rollback" {
+  local calls=""
+  SRV_ROOT="$TEST_TMPDIR/srv" AGENT_USER=bot
+  mkdir -p "$SRV_ROOT/agent" "$SRV_ROOT/models"
+  find() { [[ "$1" != */agent ]] || echo "$1/file"; }
+  user_exists() { :; }
+  id() { echo "$3"; }
+  chown() { calls+="$2 $3 $5;"; }
+  _hand_over_agent_files agent
+  replay_rollback
+  [[ "$calls" == "--from=agent bot:bot $SRV_ROOT/agent;--from=bot agent:agent $SRV_ROOT/agent;" ]]
+  calls=""
+  _hand_over_agent_files agent
+  rmdir "$SRV_ROOT/agent"
+  calls=""
+  replay_rollback
+  [[ -z "$calls" ]]
+}
+
 @test "a firewall that lets everything in is not up to date" {
   local defaults
   ufw() { printf 'Status: active\nLogging: on (low)\nDefault: %s\n' "$defaults"; }
@@ -510,12 +529,12 @@ teardown()
 }
 
 @test "50-dev: rollback uninstalls T3 Code only if bootstrapd installed it" {
-  local present ran=""
+  local present running="" ran=""
   net_run_installer_as() { :; }
   user_run() {
     shift
     case "$*" in
-      *is-active*) return 1 ;;
+      *is-active*) [[ -n "$running" ]] ;;
       "test -x "*) [[ "$present" == *app* ]] ;;
       "test -e "*) [[ "$present" == *unit* ]] ;;
       *"uninstall"* | *" stop "*) ran+="$* " ;;
@@ -524,6 +543,7 @@ teardown()
   user_home() { echo /home/agent; }
   ensure_package() { :; }
   ensure_linger() { :; }
+  svc_active() { :; }
   net_port_listening() { return 1; }
   id() { echo 4242; }
   sleep() { :; }
@@ -532,10 +552,15 @@ teardown()
   _install_t3code
   # Stopped before its port is chosen: it may have started with linger.
   [[ "$ran" == "systemctl --user stop t3code.service " ]]
+  # Already stopped, for example because the account was closed.
   ran=""
   replay_rollback
+  [[ -z "$ran" ]]
+  _install_t3code
+  ran="" running=1
+  replay_rollback
   [[ "$ran" == "systemctl --user stop t3code.service " ]]
-  ran="" present="app"
+  ran="" running="" present="app"
   _install_t3code
   replay_rollback
   [[ "$ran" == "/home/agent/.local/bin/t3 service uninstall " ]]
@@ -544,6 +569,28 @@ teardown()
   present="app unit"
   replay_rollback
   [[ "$ran" == "/home/agent/.local/bin/t3 uninstall --yes " ]]
+  # AGENT_USER has changed since, so this one cannot reach it any more.
+  ran="" present=""
+  _install_t3code
+  replay_rollback
+  [[ -z "$ran" ]]
+}
+
+@test "undo steps for user services start the user's systemd if it is gone" {
+  local calls="" rc=0
+  id() { echo 4242; }
+  sleep() { [[ "$(cat "$TEST_TMPDIR/logind")" != closing ]] || : >"$TEST_TMPDIR/logind"; }
+  loginctl() {
+    if [[ "$1" == show-user ]]; then cat "$TEST_TMPDIR/logind"; else calls+="$1;"; fi
+  }
+  user_run() { calls+="run $*;"; return 3; }
+  echo closing >"$TEST_TMPDIR/logind"
+  user_run_managed agent tool undo || rc=$?
+  [[ "$rc" == 3 && "$calls" == "enable-linger;run agent tool undo;disable-linger;" ]]
+  calls=""
+  echo lingering >"$TEST_TMPDIR/logind"
+  user_run_managed agent tool undo || true
+  [[ "$calls" == "run agent tool undo;" ]]
 }
 
 @test "50-dev: T3 Code takes the next port when 3773 is in use" {

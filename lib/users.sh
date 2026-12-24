@@ -99,6 +99,40 @@ user_run()
   (cd / && sudo -n -H -u "$user" -- "${runtime[@]}" "$@")
 }
 
+# user_run_managed USER COMMAND... — user_run for a command that talks to the
+# user's systemd. That runs only while the user is logged in or lingers, so
+# lingering is switched on for as long as the command needs it.
+user_run_managed()
+{
+  local user="$1" i state="" borrowed=0 rc=0 uid
+  uid="$(id -u -- "$user")"
+  # Starting it again while logind still ends the last session does not work.
+  for ((i = 0; i < 180; i++)); do
+    state="$(loginctl show-user "$user" -p State --value 2>/dev/null)" || state=""
+    [[ "$state" == closing ]] || break
+    sleep 0.5
+  done
+  if [[ -z "$state" ]]; then
+    loginctl enable-linger "$user" || return 1
+    borrowed=1
+  fi
+  for ((i = 0; i < 60; i++)); do
+    [[ ! -S "/run/user/$uid/systemd/private" ]] || break
+    sleep 0.5
+  done
+  user_run "$@" || rc=$?
+  ((!borrowed)) || loginctl disable-linger "$user"
+  return "$rc"
+}
+
+# user_service_stop USER UNIT — stops a user service. Nothing to do if the account
+# or its systemd is gone.
+user_service_stop()
+{
+  ! user_run "$1" systemctl --user is-active --quiet "$2" 2>/dev/null ||
+    user_run "$1" systemctl --user stop "$2"
+}
+
 # ensure_linger USER — lets the user's services run without an open session.
 ensure_linger()
 {
@@ -109,7 +143,7 @@ ensure_linger()
   log_info "enabling linger for $user"
   bootstrap_action_confirm "enable login linger for $user" 1 || return 1
   ((BOOTSTRAP_DRY_RUN || BOOTSTRAP_ACTION_SKIPPED)) && return 0
-  register_rollback "$user" "loginctl disable-linger $user"
+  register_rollback "$user" "! user_exists $user || loginctl disable-linger $user"
   loginctl enable-linger "$user"
 }
 
@@ -184,6 +218,15 @@ service_account_open()
   ssh_has_managed_keys "$1" || user_lingers "$1"
 }
 
+# user_give_files FROM TO DIR — everything below DIR that belongs to FROM becomes
+# TO's. Nothing to do if DIR or one of the accounts is gone.
+user_give_files()
+{
+  [[ -d "$3" ]] && user_exists "$1" && user_exists "$2" || return 0
+  # -h and --from: nothing that FROM links to changes hands.
+  chown -Rh --from="$1" "$2:$(id -gn -- "$2")" -- "$3"
+}
+
 # user_limits_file NAME — systemd settings for everything that runs as the user
 # in a session or as a user service.
 user_limits_file()
@@ -204,7 +247,7 @@ service_account_close()
   bootstrap_action_confirm "end the sessions and services of $user" 1 || return 1
   ((BOOTSTRAP_ACTION_SKIPPED || BOOTSTRAP_DRY_RUN)) && return 0
   if user_lingers "$user"; then
-    register_rollback "$user" "loginctl enable-linger $user"
+    register_rollback "$user" "! user_exists $user || loginctl enable-linger $user"
     loginctl disable-linger "$user"
   fi
   loginctl terminate-user "$user" 2>/dev/null || true

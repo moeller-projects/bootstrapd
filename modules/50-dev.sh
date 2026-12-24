@@ -240,6 +240,17 @@ _remove_t3code_service()
   user_run "$AGENT_USER" "$1" service uninstall </dev/null
 }
 
+# _t3code_undo VAR T3 ARGS... — sets VAR to a rollback command that calls T3 Code,
+# unless the user cannot reach it any more: AGENT_USER may have changed since.
+_t3code_undo()
+{
+  local -n _undo_out="$1"
+  local t3="$2"
+  shift 2
+  printf -v _undo_out '! user_run %q test -x %q || user_run_managed %q %q%s </dev/null' \
+    "$AGENT_USER" "$t3" "$AGENT_USER" "$t3" "$(printf ' %q' "$@")"
+}
+
 # T3 Code installs, updates, and runs entirely as agent. Its coding agents get
 # the rights of that account, so it must never run as root or as the admin, who
 # has passwordless sudo.
@@ -251,7 +262,7 @@ _install_t3code()
   if ! bootstrap_config_bool ENABLE_T3CODE; then
     undo=""
     if svc_claimed t3code && _t3code_running; then
-      printf -v undo 'user_run %q %q service install </dev/null' "$AGENT_USER" "$t3"
+      _t3code_undo undo "$t3" service install
     fi
     svc_release t3code "$undo" _remove_t3code_service "$t3"
     return
@@ -274,17 +285,16 @@ _install_t3code()
   svc_claim t3code
   # Undo only what this run does: T3 Code may have been there already.
   if ! user_run "$AGENT_USER" test -x "$t3"; then
-    printf -v undo '! user_run %q test -x %q || user_run %q %q uninstall --yes </dev/null' \
-      "$AGENT_USER" "$t3" "$AGENT_USER" "$t3"
+    _t3code_undo undo "$t3" uninstall --yes
     register_rollback "$AGENT_USER" "$undo"
     net_run_installer_as "$AGENT_USER" https://t3.codes/install.sh
   elif user_run "$AGENT_USER" test -e "$home/.config/systemd/user/t3code.service"; then
     # It may be starting since linger is on. Its own port must not count as taken.
     user_run "$AGENT_USER" systemctl --user stop t3code.service
-    printf -v undo 'user_run %q systemctl --user stop t3code.service' "$AGENT_USER"
+    printf -v undo 'user_service_stop %q t3code.service' "$AGENT_USER"
     register_rollback "$AGENT_USER" "$undo"
   else
-    printf -v undo 'user_run %q %q service uninstall </dev/null' "$AGENT_USER" "$t3"
+    _t3code_undo undo "$t3" service uninstall
     register_rollback "$AGENT_USER" "$undo"
   fi
   _configure_t3code

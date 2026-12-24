@@ -440,6 +440,7 @@ rollback_everything()
   systemd-run -q --uid=deploy --unit=busy-deploy sleep 600
   check "full rollback succeeds" ./bootstrap.sh rollback
   check "deploy and agent are gone" test -z "$(getent passwd deploy agent ci bot)"
+  check "bootstrapd remembers no accounts" test ! -e state/service-accounts
   check "nothing is left to roll back" test ! -e state/rollback.tsv
   check "admin keeps sudo" as_admin 'sudo -n true'
   check "firewall is off again" grep -q inactive <(ufw status)

@@ -107,10 +107,9 @@ _hand_over_agent_files()
     log_info "giving the files of $former in $dir to $AGENT_USER"
     bootstrap_action_confirm "give the files of $former in $dir to $AGENT_USER" 1
     ((BOOTSTRAP_ACTION_SKIPPED || BOOTSTRAP_DRY_RUN)) && continue
-    printf -v undo 'chown -Rh --from=%q %q -- %q' "$AGENT_USER" "$former:$(id -gn -- "$former")" "$dir"
+    printf -v undo 'user_give_files %q %q %q' "$AGENT_USER" "$former" "$dir"
     register_rollback "$dir" "$undo"
-    # -h and --from: nothing that the former user links to changes hands.
-    chown -Rh --from="$former" "$AGENT_USER:$(id -gn -- "$AGENT_USER")" -- "$dir"
+    user_give_files "$former" "$AGENT_USER" "$dir"
   done
 }
 
