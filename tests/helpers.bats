@@ -292,6 +292,25 @@ teardown()
   [[ "$(log_info "planned change")" == *"planned change"* ]]
 }
 
+@test "the log keeps the output of commands, and their exit status" {
+  local rc=0
+  talk() { echo "out $1"; echo "err $1" >&2; return "$2"; }
+  log_command talk a 0 >/dev/null
+  log_command talk b 7 >/dev/null || rc=$?
+  [[ "$rc" == 7 ]]
+  [[ "$(grep -cE '^(out|err) [ab]$' "$BOOTSTRAP_STATE/bootstrap.log")" == 4 ]]
+}
+
+@test "the log starts over when it is large, and keeps the previous one" {
+  local log="$BOOTSTRAP_STATE/bootstrap.log"
+  echo first >"$log"
+  bootstrap_log_init
+  [[ ! -e "$log.1" && -s "$log" ]]
+  BOOTSTRAP_LOG_MAX_BYTES=3
+  bootstrap_log_init
+  [[ "$(cat "$log.1")" == first && ! -s "$log" ]]
+}
+
 @test "a release with the wrong checksum is not installed" {
   net_download() { printf 'evil' >"$2"; }
   fs_track() { echo "must not get this far" >&2; exit 1; }

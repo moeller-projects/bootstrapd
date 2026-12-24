@@ -120,7 +120,7 @@ net_run_installer()
   script="$(mktemp)"
   net_download "$url" "$script" || rc=$?
   if ((rc == 0)); then
-    bash "$script" "$@" </dev/null || rc=$?
+    log_command bash "$script" "$@" </dev/null || rc=$?
   fi
   rm -f -- "$script"
   if ((rc != 0)); then
@@ -155,7 +155,7 @@ net_run_installer_as()
   script="$(mktemp)"
   net_download "$url" "$script" || rc=$?
   if ((rc == 0)); then
-    user_run "$user" sh -s <"$script" || rc=$?
+    log_command user_run "$user" sh -s <"$script" || rc=$?
   fi
   rm -f -- "$script"
   return "$rc"

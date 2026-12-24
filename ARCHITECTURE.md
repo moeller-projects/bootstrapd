@@ -153,7 +153,7 @@ MODULE                 STATUS                 INSTALLED_AT
 
 ## Logging
 
-`lib/log.sh` writes to `state/bootstrap.log` and to the terminal with ANSI colors when stderr is a TTY. Levels: `INFO`, `WARN`, `ERROR`, `SUCCESS`, `DEBUG`. The log file always has `INFO`. `--verbose` and `--dry-run` show it on the terminal; `--debug` adds `DEBUG` to both.
+`lib/log.sh` writes to `state/bootstrap.log` and to the terminal with ANSI colors when stderr is a TTY. Levels: `INFO`, `WARN`, `ERROR`, `SUCCESS`, `DEBUG`. The log file always has `INFO`, and the output of apt, npm, and vendor installers. When it exceeds 5 MB, it becomes `bootstrap.log.1` and a new one starts. `--verbose` and `--dry-run` show it on the terminal; `--debug` adds `DEBUG` to both.
 
 ## Safety
 

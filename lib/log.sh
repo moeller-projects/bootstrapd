@@ -100,12 +100,35 @@ die()
   exit 1
 }
 
+# log_command COMMAND... — runs a program that prints a lot, such as apt, and
+# keeps a copy of its output in the log file.
+log_command()
+{
+  if [[ -z "${BOOTSTRAP_STATE:-}" ]]; then
+    "$@"
+    return
+  fi
+  if "$@" 2>&1 | tee -a -- "$BOOTSTRAP_STATE/bootstrap.log"; then
+    return 0
+  else
+    return "${PIPESTATUS[0]}"
+  fi
+}
+
+BOOTSTRAP_LOG_MAX_BYTES="${BOOTSTRAP_LOG_MAX_BYTES:-5000000}"
+
 bootstrap_log_init()
 {
+  local log
   if [[ -n "${BOOTSTRAP_STATE:-}" ]]; then
     mkdir -p "$BOOTSTRAP_STATE"
     # Backups below this directory can contain secrets.
     chmod 0700 "$BOOTSTRAP_STATE"
-    : >>"$BOOTSTRAP_STATE/bootstrap.log"
+    log="$BOOTSTRAP_STATE/bootstrap.log"
+    : >>"$log"
+    if ((!${BOOTSTRAP_DRY_RUN:-0} && $(stat -c %s -- "$log") > BOOTSTRAP_LOG_MAX_BYTES)); then
+      mv -f -- "$log" "$log.1"
+      : >"$log"
+    fi
   fi
 }

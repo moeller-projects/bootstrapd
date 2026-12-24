@@ -89,8 +89,8 @@ fi
     return 0
   fi
 
-  FNM_DIR="$FNM_ROOT" "$FNM_BIN" install "$node_major"
-  FNM_DIR="$FNM_ROOT" "$FNM_BIN" default "$node_major"
+  FNM_DIR="$FNM_ROOT" log_command "$FNM_BIN" install "$node_major"
+  FNM_DIR="$FNM_ROOT" log_command "$FNM_BIN" default "$node_major"
   for command_name in node npm npx; do
     ensure_symlink "/usr/local/bin/${command_name}" \
       "$FNM_ROOT/aliases/default/bin/${command_name}"
@@ -152,7 +152,7 @@ _install_python_tools()
     bootstrap_action_confirm "install Python $PYTHON_VERSION with uv" 0
     if ((!BOOTSTRAP_DRY_RUN)); then
       UV_PYTHON_INSTALL_DIR=/opt/uv/python UV_PYTHON_BIN_DIR=/usr/local/bin \
-        uv python install "$PYTHON_VERSION"
+        log_command uv python install "$PYTHON_VERSION"
     fi
   fi
 
@@ -162,7 +162,7 @@ _install_python_tools()
     bootstrap_action_confirm "install ruff from PyPI" 0
     if ((!BOOTSTRAP_DRY_RUN)); then
       UV_TOOL_DIR=/opt/uv/tools UV_TOOL_BIN_DIR=/usr/local/bin \
-        uv tool install --python /usr/bin/python3 ruff
+        log_command uv tool install --python /usr/bin/python3 ruff
     fi
   fi
 }
@@ -317,17 +317,17 @@ mod_50_dev_upgrade()
   fi
   # A Node.js that came from elsewhere is upgraded by whoever installed it.
   if [[ "$(readlink "$NODE_LINK")" == "$FNM_ROOT"/* && -x "$FNM_BIN" ]]; then
-    FNM_DIR="$FNM_ROOT" "$FNM_BIN" install "$NODE_VERSION"
-    FNM_DIR="$FNM_ROOT" "$FNM_BIN" default "$NODE_VERSION"
+    FNM_DIR="$FNM_ROOT" log_command "$FNM_BIN" install "$NODE_VERSION"
+    FNM_DIR="$FNM_ROOT" log_command "$FNM_BIN" default "$NODE_VERSION"
   fi
   npm_install_global bun@latest
   # The distro's own Python is upgraded by apt.
   if [[ "$(readlink "/usr/local/bin/python$PYTHON_VERSION")" == /opt/uv/* ]]; then
     UV_PYTHON_INSTALL_DIR=/opt/uv/python UV_PYTHON_BIN_DIR=/usr/local/bin \
-      uv python upgrade "$PYTHON_VERSION"
+      log_command uv python upgrade "$PYTHON_VERSION"
   fi
   if [[ "$(readlink /usr/local/bin/ruff)" == /opt/uv/* ]]; then
-    UV_TOOL_DIR=/opt/uv/tools UV_TOOL_BIN_DIR=/usr/local/bin uv tool upgrade ruff
+    UV_TOOL_DIR=/opt/uv/tools UV_TOOL_BIN_DIR=/usr/local/bin log_command uv tool upgrade ruff
   fi
 }
 

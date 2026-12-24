@@ -22,7 +22,7 @@ pkg_available()
 # cloud-init or unattended-upgrades to release the lock.
 _apt_get()
 {
-  DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE="${NEEDRESTART_MODE:-l}" apt-get \
+  DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE="${NEEDRESTART_MODE:-l}" log_command apt-get \
     -o DPkg::Lock::Timeout=300 -o Acquire::Retries=3 \
     -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold \
     "$@" </dev/null
@@ -123,5 +123,5 @@ npm_install_global()
     log_info "would npm install -g $*"
     return 0
   fi
-  npm install --global --prefix /usr/local --no-fund --no-audit --loglevel=error "$@" </dev/null
+  log_command npm install --global --prefix /usr/local --no-fund --no-audit --loglevel=error "$@" </dev/null
 }

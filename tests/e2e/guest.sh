@@ -93,6 +93,7 @@ full_apply()
 
 verify()
 {
+  check "the log has the output of apt" grep -q '^Setting up caddy' state/bootstrap.log
   check "doctor reports no failure" ./bootstrap.sh doctor --json
   check "doctor JSON is valid" jq -e '.summary.fail == 0' state/doctor.json
   check "admin can clone into /srv/repos" as_admin 'git clone -q --depth 1 https://github.com/octocat/Hello-World.git /srv/repos/hello'

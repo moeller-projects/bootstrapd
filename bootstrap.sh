@@ -287,11 +287,11 @@ main_clean()
   bootstrap_log_init
   log_step "bootstrapd v${BOOTSTRAP_VERSION} — clean"
   if ((BOOTSTRAP_DRY_RUN)); then
-    log_info "would remove *.log and *.tmp under state/"
+    log_info "would remove *.log, *.log.1, and *.tmp under state/"
     return 0
   fi
   find "$BOOTSTRAP_STATE" -maxdepth 1 -type f \
-    \( -name '*.log' -o -name '*.tmp' \) -delete 2>/dev/null || true
+    \( -name '*.log' -o -name '*.log.1' -o -name '*.tmp' \) -delete 2>/dev/null || true
   log_success "cleaned"
 }
 
