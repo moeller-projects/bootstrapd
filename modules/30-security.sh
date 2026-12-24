@@ -61,10 +61,11 @@ _sysctl_conf()
 {
   cat <<'EOS'
 # Managed by bootstrapd.
-# kernel: hide pointers and dmesg, restrict ptrace, no magic SysRq
+# kernel: hide pointers and dmesg, no magic SysRq. Debuggers may
+# only attach to their own children, which is enough for gdb and strace to work.
 kernel.kptr_restrict = 2
 kernel.dmesg_restrict = 1
-kernel.yama.ptrace_scope = 2
+kernel.yama.ptrace_scope = 1
 kernel.randomize_va_space = 2
 kernel.sysrq = 0
 # IPv4: no redirects or source routing. Forwarding is not mentioned: it is off

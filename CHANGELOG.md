@@ -34,6 +34,7 @@ After updating, the first `apply` runs every module once, because older state fi
 - The admin user can run `npm install -g` and `fnm install` without sudo.
 
 ### Fixed
+- Debuggers such as `gdb` and `strace` work without root again (`kernel.yama.ptrace_scope` is 1 instead of 2). They still cannot attach to other running programs.
 - Automatic updates include Tailscale and Microsoft's .NET packages.
 - New versions of fnm, uv, starship, and yq in `lib/versions.sh` reach servers that already have an older one.
 - Containers that root runs have network access on Debian 13, where UFW blocked it, and keep it when `30-security` runs again or settings in `/etc/sysctl.d` are reloaded.

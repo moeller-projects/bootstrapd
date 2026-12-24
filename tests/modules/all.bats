@@ -253,6 +253,10 @@ teardown()
   [[ -f "$SUDOERS_DIR/old" && "$groups" == "old sudo" ]]
 }
 
+@test "30-security: debuggers can still start programs" {
+  grep -qx "kernel.yama.ptrace_scope = 1" <(_sysctl_conf)
+}
+
 @test "30-security: agent never gets SSH, deploy only if enabled" {
   grep -qx "DenyUsers agent deploy" <(_sshd_dropin)
   DEPLOY_SSH_ENABLED=true
