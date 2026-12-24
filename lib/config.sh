@@ -12,6 +12,7 @@ _BOOTSTRAP_DEFAULTS=(
   "ADMIN_USER=admin"
   "DEPLOY_USER=deploy"
   "AGENT_USER=agent"
+  "AGENT_MEMORY_MAX=80%"
   "DEPLOY_SUDO_RESTRICTED=true"
   "DEPLOY_SSH_ENABLED=false"
   "SSH_PORT=22"
@@ -112,6 +113,8 @@ bootstrap_config_validate()
   if [[ "$ADMIN_USER" == "$DEPLOY_USER" || "$ADMIN_USER" == "$AGENT_USER" || "$DEPLOY_USER" == "$AGENT_USER" ]]; then
     _config_invalid "ADMIN_USER, DEPLOY_USER and AGENT_USER must be different"
   fi
+  [[ "$AGENT_MEMORY_MAX" =~ ^([1-9][0-9]?%|100%|[1-9][0-9]*[MG]|infinity)$ ]] ||
+    _config_invalid "AGENT_MEMORY_MAX must look like 80%, 6G, or infinity: $AGENT_MEMORY_MAX"
   if [[ ! "$SSH_PORT" =~ ^[1-9][0-9]{0,4}$ ]] || ((SSH_PORT > 65535)); then
     _config_invalid "SSH_PORT must be between 1 and 65535: $SSH_PORT"
   fi

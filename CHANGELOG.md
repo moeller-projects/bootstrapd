@@ -29,6 +29,7 @@ After updating, the first `apply` runs every module once, because older state fi
 - Root no longer follows symlinks that `agent` or `deploy` put into their own directories. `agent` could replace `/srv/agent/cache` with a link and get any directory of root's at the next `apply`.
 
 ### Added
+- `AGENT_MEMORY_MAX` limits the memory of T3 Code and its agents to 80% by default, so that they cannot bring down the whole server.
 - `doctor`, `status`, and `apply` say when a restart is needed to finish an update, such as a new kernel.
 - `apply --upgrade` upgrades system packages, Node.js, Python, Bun, ruff, and the AI tools. `update` uses it. These stayed at the version that was current when they were installed.
 - `65-caddy` implements `ENABLE_CADDY`. `ENABLE_TMUX`, `ENABLE_MONITORING`, `ENABLE_PODMAN`, `PYTHON_VERSION`, and `DEPLOY_SUDO_RESTRICTED=false` now have an effect.

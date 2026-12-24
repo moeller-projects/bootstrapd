@@ -122,6 +122,7 @@ verify()
   check "T3 Code answers" curl -fsS -o /dev/null "http://127.0.0.1:3773"
   check "T3 Code runs only as agent" test "$(ps -eo user=,args= | awk '/[.]t3\/runtime/ && !/awk/ {print $1}' | sort -u)" = agent
   check "T3 Code gives its terminals a real shell" grep -qzx 'SHELL=/bin/bash' "/proc/$(pgrep -u agent -f 't3 serve' | head -n 1)/environ"
+  check "T3 Code's memory is limited" test "$(cat "/sys/fs/cgroup/user.slice/user-$(id -u agent).slice/memory.max")" != max
   check "T3 Code has no way to root" not sudo -u agent -H sudo -n true
   check "agent runs claude" sudo -u agent -H claude --version
   # The refused root login just before this counts as a failure.

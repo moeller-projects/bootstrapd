@@ -13,6 +13,9 @@ LOCALE=en_US.UTF-8
 ADMIN_USER=admin
 DEPLOY_USER=deploy
 AGENT_USER=agent
+# The most memory that T3 Code and its agents may use together: 80%, 6G, or
+# infinity for no limit.
+AGENT_MEMORY_MAX=80%
 
 # DEPLOY_USER sandbox:
 #   true  -> deploy may only reload/restart services, pull images with podman,

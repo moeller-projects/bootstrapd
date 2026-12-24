@@ -184,12 +184,20 @@ service_account_open()
   ssh_has_managed_keys "$1" || user_lingers "$1"
 }
 
+# user_limits_file NAME — systemd settings for everything that runs as the user
+# in a session or as a user service.
+user_limits_file()
+{
+  printf '%s/user-%s.slice.d/50-bootstrapd.conf\n' "${SYSTEMD_DIR:-/etc/systemd/system}" "$(id -u -- "$1")"
+}
+
 # service_account_close NAME — removes the keys and ends sessions and user
 # services. System services that somebody runs as this user are left alone, and so
 # are the account and its files. sshd refuses it too, see 30-security.
 service_account_close()
 {
   local user="$1" i
+  ensure_file_absent "$(user_limits_file "$user")"
   service_account_open "$user" || return 0
   log_warn "$user is no longer DEPLOY_USER or AGENT_USER: ending its SSH access and its services. The account stays; to delete it: userdel $user"
   ssh_remove_authorized_keys "$user"

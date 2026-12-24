@@ -28,7 +28,7 @@ mod_20_users_dependencies()
 }
 mod_20_users_config_keys()
 {
-  echo "ADMIN_USER DEPLOY_USER AGENT_USER SSH_PUBLIC_KEYS DEPLOY_SUDO_RESTRICTED DEPLOY_SSH_ENABLED SRV_ROOT"
+  echo "ADMIN_USER DEPLOY_USER AGENT_USER AGENT_MEMORY_MAX SSH_PUBLIC_KEYS DEPLOY_SUDO_RESTRICTED DEPLOY_SSH_ENABLED SRV_ROOT"
 }
 
 # --- sudoers snippets ---
@@ -73,6 +73,27 @@ _create_service_user()
   if ((!BOOTSTRAP_DRY_RUN)) && ! _password_locked "$name"; then
     bootstrap_action_confirm "lock the password of $name" 0
     passwd -l "$name" >/dev/null
+  fi
+}
+
+# T3 Code and what it starts. If they need more, the kernel ends one of them
+# instead of slowing the whole server down.
+_agent_limits()
+{
+  cat <<EOS
+# Managed by bootstrapd, see AGENT_MEMORY_MAX in bootstrap.conf.
+[Slice]
+MemoryMax=$AGENT_MEMORY_MAX
+EOS
+}
+
+_limit_agent()
+{
+  user_exists "$AGENT_USER" || return 0
+  ENSURE_CHANGED=0
+  ensure_file "$(user_limits_file "$AGENT_USER")" "$(_agent_limits)"$'\n'
+  if ((ENSURE_CHANGED)); then
+    systemctl daemon-reload
   fi
 }
 
@@ -130,6 +151,7 @@ mod_20_users_check()
     ! service_account_open "$user" || return 1
   done
   ! user_home_open "$ADMIN_USER" && ! user_home_open "$DEPLOY_USER" || return 1
+  [[ "$(cat "$(user_limits_file "$AGENT_USER")" 2>/dev/null)" == "$(_agent_limits)" ]] || return 1
   user_can_sudo "$ADMIN_USER" || return 1
   [[ "$(cat "$SUDOERS_DIR/$DEPLOY_USER" 2>/dev/null)" == "$(_sudoers_deploy)" ]] || return 1
   keys="$(cat -- "$(user_home "$ADMIN_USER")/.ssh/authorized_keys")" || return 1
@@ -154,6 +176,8 @@ mod_20_users_install()
     service_account_close "$user"
     _hand_over_agent_files "$user"
   done
+
+  _limit_agent
 
   # Otherwise agent could read files such as ~/.env.
   ensure_home_private "$ADMIN_USER"
@@ -239,5 +263,5 @@ mod_20_users_rollback()
 {
   # Accounts that this module created and files it changed are in the rollback
   # registry. Home directories and the admin's access stay.
-  :
+  systemctl daemon-reload
 }
