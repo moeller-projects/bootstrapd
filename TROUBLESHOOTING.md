@@ -110,7 +110,7 @@ See [INSTALL.md](INSTALL.md#removal) for what it restores and what it leaves alo
 
 ## Symptom: admin cannot clone into `/srv/repos`
 
-The directory belongs to root. `sudo ./bootstrap.sh apply` corrects `/srv/repos` itself, but not repositories that root has already cloned into it. Hand those over once:
+The directory belongs to root. `sudo ./bootstrap.sh apply` corrects `/srv/repos` itself, but not repositories that root has already cloned into it. Git calls them "dubious", because their hooks could run commands of whoever owns them. Hand those over once:
 
 ```bash
 sudo chown -R admin:admin /srv/repos/NAME

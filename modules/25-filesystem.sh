@@ -3,7 +3,8 @@
 #
 # $SRV_ROOT is the single source of truth for shared runtime data:
 #   workspace/   human-readable working area, owned by admin
-#   repos/       shared git checkouts, owned by admin, readable by deploy
+#   repos/       shared git checkouts. Only admin may write here: a repository can
+#                contain hooks, which run with the rights of whoever uses it
 #   cache/       package/build cache shared across users
 #   artifacts/   build outputs, container images, model snapshots
 #   logs/        service logs (besides /var/log)
@@ -37,7 +38,7 @@ _srv_layout()
   cat <<EOS
 $SRV_ROOT                  0755 root:root
 $SRV_ROOT/workspace        0775 $ADMIN_USER:$ADMIN_USER
-$SRV_ROOT/repos            0775 $ADMIN_USER:$DEPLOY_USER
+$SRV_ROOT/repos            0755 $ADMIN_USER:$ADMIN_USER
 $SRV_ROOT/cache            0775 $ADMIN_USER:$ADMIN_USER
 $SRV_ROOT/artifacts        0775 $ADMIN_USER:$ADMIN_USER
 $SRV_ROOT/logs             0775 $ADMIN_USER:$ADMIN_USER

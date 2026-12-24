@@ -69,7 +69,7 @@ Shared runtime lives under `/srv`:
 
 ```
 /srv/workspace      admin-owned, group-writable
-/srv/repos          admin-owned, readable by deploy
+/srv/repos          admin-owned, readable by everyone
 /srv/cache          admin-owned
 /srv/artifacts      admin-owned (build outputs, container images)
 /srv/logs           admin-owned (service logs)

@@ -133,6 +133,18 @@ accounts_cannot_reach_root()
   check "apply repairs the directory" ./bootstrap.sh apply -y --only 25-filesystem
   check "agent owns its cache again" test "$(stat -c '%U:%G %a' /srv/agent/cache)" = 'agent:agent 750'
   rmdir "$victim"
+
+  check "deploy reads admin's repositories" sudo -u deploy -H git -C /srv/repos/hello log -1 --format=%h
+  check "deploy cannot add or replace a repository" not sudo -u deploy sh -c 'mv /srv/repos/hello /srv/repos/x || touch /srv/repos/x'
+  # A repository can name a command that `git status` runs.
+  sudo -u agent -H sh -euc '
+    git init -q /tmp/trap
+    printf "#!/bin/sh\nid >/tmp/trapped\n" >/tmp/trap/run
+    chmod 0755 /tmp/trap/run
+    git -C /tmp/trap config core.fsmonitor /tmp/trap/run'
+  as_admin 'git -C /tmp/trap status' >/dev/null 2>&1 || true
+  check "admin's git runs nothing from agent's repository" test ! -e /tmp/trapped
+  rm -r /tmp/trap
 }
 
 second_apply_is_noop()

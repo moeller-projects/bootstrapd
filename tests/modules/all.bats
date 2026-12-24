@@ -82,8 +82,29 @@ teardown()
   ensure_directory() { calls+="$1|$2|$3;"; }
   mod_25_filesystem_install
   [[ "$calls" == *"/srv/backups|0700|root:root;"* ]]
-  [[ "$calls" == *"/srv/repos|0775|admin:deploy;"* ]]
+  [[ "$calls" == *"/srv/repos|0755|admin:admin;"* ]]
   [[ "$calls" == *"/srv/models|0750|agent:agent;"* ]]
+}
+
+@test "nothing in the shared layout is writable by deploy or agent, except agent's own" {
+  local path mode owner
+  while read -r path mode owner; do
+    [[ "$owner" == agent:agent || "$owner" != *:@(deploy|agent) ]]
+    ((8#$mode & 8#002)) && return 1
+    [[ "$owner" != agent:agent || "$path" == /srv/@(agent|models)* ]]
+  done < <(_srv_layout)
+}
+
+@test "45-git: admin does not trust other users' repositories, but keeps own entries" {
+  user_home() { printf '%s\n' "$TEST_TMPDIR"; }
+  user_run() { shift; HOME="$TEST_TMPDIR" "$@"; }
+  HOME="$TEST_TMPDIR" git config --global --add safe.directory '*'
+  HOME="$TEST_TMPDIR" git config --global --add safe.directory /mine
+  _trust_only_own_repos admin
+  _trust_only_own_repos admin
+  [[ "$(HOME="$TEST_TMPDIR" git config --global --get-all safe.directory)" == "/mine" ]]
+  replay_rollback
+  [[ "$(HOME="$TEST_TMPDIR" git config --global --get-all safe.directory)" == $'*\n/mine' ]]
 }
 
 @test "40-podman writes one entry per registry" {

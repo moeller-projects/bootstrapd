@@ -4,7 +4,7 @@
 # Owns:
 #   - git + git-lfs + gh CLI + delta (delta where the distro packages it)
 #   - per-user global git config (admin, and a minimal one for deploy)
-#   - safe.directory wildcard (admin + deploy), so both can work in /srv/repos
+#   - safe.directory wildcard for deploy, so it can read admin's /srv/repos
 #
 # Splits from 50-dev so the dev module is purely about language runtimes.
 set -Eeuo pipefail
@@ -56,6 +56,20 @@ _apply_git_config()
   user_run "$user" git lfs install --skip-repo >/dev/null
 }
 
+# _trust_only_own_repos USER — removes the safe.directory wildcard that versions
+# before 0.3 set. Git runs commands that a repository configures. With the
+# wildcard, whoever makes a repository that admin looks at gets admin's sudo.
+_trust_only_own_repos()
+{
+  local user="$1"
+  user_run "$user" git config --global --get-all safe.directory 2>/dev/null | grep -xF '*' >/dev/null || return 0
+  log_info "Git: $user no longer trusts repositories of other users"
+  bootstrap_action_confirm "stop trusting other users' repositories as $user" 1
+  ((BOOTSTRAP_ACTION_SKIPPED || BOOTSTRAP_DRY_RUN)) && return 0
+  fs_track "$(user_home "$user")/.gitconfig"
+  user_run "$user" git config --global --unset-all safe.directory '^\*$'
+}
+
 mod_45_git_install()
 {
   ensure_packages git git-lfs ca-certificates
@@ -66,7 +80,6 @@ mod_45_git_install()
 
   local -a shared=(
     init.defaultBranch "$GIT_DEFAULT_BRANCH"
-    safe.directory '*'
     pull.rebase true
   )
   local -a admin=(
@@ -95,8 +108,9 @@ mod_45_git_install()
   fi
 
   _apply_git_config "$ADMIN_USER" "${shared[@]}" "${admin[@]}"
+  _trust_only_own_repos "$ADMIN_USER"
   # deploy gets no identity: CI sets it per job.
-  _apply_git_config "$DEPLOY_USER" "${shared[@]}"
+  _apply_git_config "$DEPLOY_USER" "${shared[@]}" safe.directory '*'
 }
 
 mod_45_git_validate()

@@ -181,7 +181,7 @@ doctor_run()
 
   _doctor_section filesystem
   _doctor_check "$SRV_ROOT/workspace" _doctor_owner "$SRV_ROOT/workspace" 0775 "$ADMIN_USER:$ADMIN_USER"
-  _doctor_check "$SRV_ROOT/repos" _doctor_owner "$SRV_ROOT/repos" 0775 "$ADMIN_USER:$DEPLOY_USER"
+  _doctor_check "$SRV_ROOT/repos" _doctor_owner "$SRV_ROOT/repos" 0755 "$ADMIN_USER:$ADMIN_USER"
   _doctor_check "$SRV_ROOT/backups" _doctor_owner "$SRV_ROOT/backups" 0700 root:root
   _doctor_check "$SRV_ROOT/models" _doctor_owner "$SRV_ROOT/models" 0750 "$AGENT_USER:$AGENT_USER"
   _doctor_check "$SRV_ROOT/agent" _doctor_owner "$SRV_ROOT/agent" 0750 "$AGENT_USER:$AGENT_USER"

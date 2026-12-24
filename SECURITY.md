@@ -13,8 +13,9 @@ The framework's defenses:
 5. **Transactional mutation.** Reversible actions register an exact inverse before mutation. Records are kept after success, so `rollback` works later.
 6. **Admin access is never rolled back.** The admin account, its keys, and its sudo rule survive failures and `rollback`.
 7. **Untrusted directories.** In directories that `agent` or `deploy` control, root does not follow symlinks and writes with the rights of that user. Otherwise a symlink could give them files that belong to root.
-8. **Interactive control.** `--interactive` confirms each pending mutation. Non-reversible actions display a warning and require explicit confirmation.
-9. **Dry-run.** `--dry-run` prints the plan and changes nothing, for `apply` and `rollback`.
+8. **Repositories run code.** Git runs commands that a repository configures. Only admin can write to `/srv/repos`, and admin's Git refuses repositories that belong to someone else.
+9. **Interactive control.** `--interactive` confirms each pending mutation. Non-reversible actions display a warning and require explicit confirmation.
+10. **Dry-run.** `--dry-run` prints the plan and changes nothing, for `apply` and `rollback`.
 
 ## Who can reach SSH
 
