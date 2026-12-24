@@ -258,13 +258,20 @@ admin_access_check()
   return "$rc"
 }
 
-# admin_login_seen — true if the journal shows a key login by the admin user.
+# admin_logins [JOURNALCTL ARGS...] — prints the source address of every key login
+# by the admin user. Two things keep others from faking one: _UID is recorded by
+# the kernel, so a local user cannot write as root, and the text must start the
+# line, because sshd also logs the user names that strangers try.
+# shellcheck disable=SC2120 # lib/firewall.sh passes arguments
+admin_logins()
+{
+  journalctl -q --no-pager -o cat -t sshd -t sshd-session _UID=0 "$@" 2>/dev/null |
+    sed -nE "s/^Accepted publickey for ${ADMIN_USER} from ([0-9a-fA-F.:]+) port .*/\1/p"
+}
+
 admin_login_seen()
 {
-  local hits
-  hits="$(journalctl -q --no-pager -o cat -t sshd -t sshd-session 2>/dev/null |
-    grep -cF "Accepted publickey for ${ADMIN_USER} from ")" || true
-  ((${hits:-0} > 0))
+  [[ -n "$(admin_logins)" ]]
 }
 
 # admin_access_confirm — returns 0 only when it is safe to disable root login.

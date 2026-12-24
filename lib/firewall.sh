@@ -135,8 +135,7 @@ ensure_ssh_access()
 tailscale_login_seen()
 {
   local net='(100\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\.|fd7a:115c:a1e0:)'
-  journalctl -q --no-pager -o cat -t sshd -t sshd-session --since=-1d 2>/dev/null |
-    grep -E "^Accepted publickey for ${ADMIN_USER} from ${net}" >/dev/null
+  [[ -n "$(admin_logins --since=-1d | grep -E "^${net}")" ]]
 }
 
 _confirm_tailscale_ssh()

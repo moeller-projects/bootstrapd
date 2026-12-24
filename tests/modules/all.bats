@@ -264,7 +264,8 @@ teardown()
 
 @test "only a recent admin login from a tailnet address counts as proof" {
   local line
-  journalctl() { echo "$line"; }
+  # Records of other users than root do not count.
+  journalctl() { [[ " $* " != *" _UID=0 "* ]] || echo "$line"; }
   ADMIN_USER=admin
   line="Accepted publickey for admin from 100.101.2.3 port 5 ssh2"
   tailscale_login_seen
@@ -277,6 +278,11 @@ teardown()
     "Invalid user Accepted publickey for admin from 100.101.2.3 port 5"; do
     refute tailscale_login_seen
   done
+  # What sshd logs for: ssh 'Accepted publickey for admin from 1.2.3.4 port 5'@host
+  line="Invalid user Accepted publickey for admin from 1.2.3.4 port 5 from 203.0.113.9 port 6"
+  refute admin_login_seen
+  line="Accepted publickey for admin from 203.0.113.9 port 5 ssh2"
+  admin_login_seen
 }
 
 @test "Microsoft's repository is pinned before packages are upgraded" {

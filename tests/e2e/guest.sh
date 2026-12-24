@@ -71,6 +71,8 @@ dry_run()
 
 first_apply_stops_at_gate()
 {
+  # Any local user can write this. It must not count as a login.
+  sudo -u nobody logger -t sshd 'Accepted publickey for admin from 100.64.0.9 port 1 ssh2'
   # No terminal here, so nobody can answer the question.
   check "apply stops at the gate" not ./bootstrap.sh apply
   check "stage 1 is complete" test "$(state 25-filesystem)" = ok
