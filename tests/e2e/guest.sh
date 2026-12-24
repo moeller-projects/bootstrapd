@@ -176,6 +176,16 @@ second_apply_is_noop()
   check "admin still reads .bashrc" as_admin 'cat ~/.bashrc >/dev/null'
 }
 
+new_versions_are_installed()
+{
+  # As if this server had been set up with an older bootstrapd.
+  echo old >state/yq.release
+  printf '#!/bin/sh\necho old\n' >/usr/local/bin/yq
+  check "validate reports an outdated tool" grep -q '^NEED  55-shell' <(./bootstrap.sh validate)
+  check "apply updates it" ./bootstrap.sh apply -y --only 55-shell
+  check "the tool is the pinned version" grep -q mikefarah <(yq --version)
+}
+
 move_ssh_port()
 {
   sed -i 's/^SSH_PORT=.*/SSH_PORT=2222/; s/^HOSTNAME=.*/HOSTNAME=moved/' bootstrap.conf

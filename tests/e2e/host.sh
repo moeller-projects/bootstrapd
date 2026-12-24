@@ -89,6 +89,7 @@ check "admin can log in with several keys in the agent" login_with_many_keys
 guest verify
 guest accounts_cannot_reach_root
 guest second_apply_is_noop
+guest new_versions_are_installed
 guest move_ssh_port
 check "old SSH port is closed" refused admin
 port=$((port + 1))

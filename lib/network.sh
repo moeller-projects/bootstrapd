@@ -40,6 +40,21 @@ net_download()
   fi
 }
 
+# net_release_current NAME [COMMAND...] — true if /usr/local/bin has the release
+# that lib/versions.sh pins. NAME is also its command unless COMMANDs are given.
+# A command that comes from elsewhere, such as a distro package, is left alone.
+net_release_current()
+{
+  local name="$1" cmd path sum
+  shift
+  for cmd in "${@:-$name}"; do
+    path="$(command -v "$cmd")" || return 1
+    [[ "$path" == /usr/local/bin/* ]] || return 0
+  done
+  sum="${BOOTSTRAP_RELEASES[$name.$(bootstrap_system_arch).sha256]:-}"
+  [[ "$(cat "$BOOTSTRAP_STATE/$name.release" 2>/dev/null)" == "$sum" ]]
+}
+
 # net_install_release NAME [MEMBER...] — installs a pinned release from
 # lib/versions.sh to /usr/local/bin after checking its SHA-256. MEMBERs are the
 # paths of the binaries inside a .tar.gz or .zip archive.
@@ -87,6 +102,8 @@ _net_install_release_from()
     rm -f -- "$dest"
     install -m 0755 -- "$dir/$member" "$dest" || return 1
   done
+  fs_track "$BOOTSTRAP_STATE/$name.release" || return 1
+  printf '%s\n' "$sum" >"$BOOTSTRAP_STATE/$name.release"
 }
 
 # net_run_installer URL [ARGS...] — downloads a vendor install script completely

@@ -307,6 +307,22 @@ EOF
   [[ "$status" -ne 0 && "$output" == *"checksum mismatch"* ]]
 }
 
+@test "a release is current only if it is the pinned one" {
+  local where=/usr/local/bin
+  command() { [[ "$1" == -v ]] && echo "$where/$2"; }
+  bootstrap_system_arch() { echo amd64; }
+  refute net_release_current yq
+  echo "${BOOTSTRAP_RELEASES[yq.amd64.sha256]}" >"$BOOTSTRAP_STATE/yq.release"
+  net_release_current yq
+  BOOTSTRAP_RELEASES[yq.amd64.sha256]=new
+  refute net_release_current yq
+  # Not ours, so not ours to replace.
+  where=/usr/bin
+  net_release_current yq
+  command() { return 1; }
+  refute net_release_current yq
+}
+
 @test "every pinned release has a URL and a SHA-256 for both architectures" {
   local name arch
   for name in fnm uv starship yq; do

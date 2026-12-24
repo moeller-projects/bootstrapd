@@ -45,6 +45,8 @@ mod_50_dev_check()
   for cmd in npm npx fnm bun uv uvx pipx ruff black "python$PYTHON_VERSION"; do
     command -v "$cmd" >/dev/null || return 1
   done
+  net_release_current fnm || return 1
+  net_release_current uv uv uvx || return 1
   _dotnet_sdk_installed || return 1
   if bootstrap_config_bool ENABLE_T3CODE; then
     _t3code_running
@@ -57,7 +59,7 @@ _install_node_with_fnm()
 
   ensure_packages libatomic1 unzip
   ensure_directory "$FNM_ROOT" 0755 root:root
-  if [[ -L /usr/local/bin/fnm || ! -x /usr/local/bin/fnm ]]; then
+  if [[ -L /usr/local/bin/fnm ]] || ! net_release_current fnm; then
     log_info "installing fnm"
     bootstrap_action_confirm "install fnm" 1
     ((BOOTSTRAP_ACTION_SKIPPED)) && return 0
@@ -133,7 +135,7 @@ _install_python_tools()
   local arch member
   arch="$(uname -m)"
   member="uv-${arch}-unknown-linux-gnu"
-  if ! command -v uv >/dev/null 2>&1 || ! command -v uvx >/dev/null 2>&1; then
+  if ! net_release_current uv uv uvx; then
     log_info "installing uv"
     bootstrap_action_confirm "install uv" 1
     ((BOOTSTRAP_ACTION_SKIPPED)) && return 0
@@ -270,7 +272,8 @@ _install_t3code()
 
 mod_50_dev_install()
 {
-  if [[ "$(_node_major)" != "$NODE_VERSION" ]] || ! command -v npm >/dev/null 2>&1; then
+  if [[ "$(_node_major)" != "$NODE_VERSION" ]] || ! command -v npm >/dev/null 2>&1 ||
+    ! net_release_current fnm; then
     log_info "installing Node.js ${NODE_VERSION}.x"
     _install_node_with_fnm "$NODE_VERSION"
   fi

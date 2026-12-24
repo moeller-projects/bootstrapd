@@ -34,7 +34,7 @@ mod_55_shell_check()
   for package in "${SHELL_PACKAGES[@]}"; do
     pkg_installed "$package" || return 1
   done
-  for cmd in yq bat fd; do
+  for cmd in bat fd; do
     command -v "$cmd" >/dev/null || return 1
   done
   if bootstrap_config_bool ENABLE_ZSH; then
@@ -44,8 +44,9 @@ mod_55_shell_check()
     command -v tmux >/dev/null || return 1
   fi
   if bootstrap_config_bool ENABLE_STARSHIP; then
-    command -v starship >/dev/null || return 1
+    net_release_current starship || return 1
   fi
+  net_release_current yq
 }
 
 _write_starship_config()
@@ -141,12 +142,12 @@ mod_55_shell_install()
   ensure_symlink /usr/local/bin/bat /usr/bin/batcat
   ensure_symlink /usr/local/bin/fd /usr/bin/fdfind
 
-  if bootstrap_config_bool ENABLE_STARSHIP && ! command -v starship >/dev/null 2>&1; then
+  if bootstrap_config_bool ENABLE_STARSHIP && ! net_release_current starship; then
     log_info "installing starship"
     bootstrap_action_confirm "install starship" 1
     ((BOOTSTRAP_ACTION_SKIPPED)) || net_install_release starship starship
   fi
-  if ! command -v yq >/dev/null 2>&1; then
+  if ! net_release_current yq; then
     log_info "installing yq"
     bootstrap_action_confirm "install yq" 1
     ((BOOTSTRAP_ACTION_SKIPPED)) || net_install_release yq
