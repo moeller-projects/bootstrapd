@@ -105,6 +105,14 @@ verify()
   podman run -q -d --name long2 --network e2e docker.io/library/alpine sleep 7200 >/dev/null
   check "root's containers reach the internet" container_online long
   check "so do those in their own network" container_online long2
+  if [[ -e /usr/lib/systemd/user-generators/podman-user-generator ]]; then
+    check "the Quadlet example starts" as_admin 'export XDG_RUNTIME_DIR=/run/user/$(id -u); mkdir -p ~/.config/containers/systemd &&
+      cp /usr/share/bootstrapd/quadlets/examples/hello.container ~/.config/containers/systemd/ &&
+      systemctl --user daemon-reload && systemctl --user start hello'
+    check "the Quadlet example answers" curl -fsS --retry 10 --retry-delay 1 --retry-all-errors -o /dev/null http://127.0.0.1:8080
+  else
+    check "no Quadlet example without Quadlets" test ! -e /usr/share/bootstrapd/quadlets/examples/hello.container
+  fi
   check "admin installs npm packages without sudo" as_admin 'npm install -g --silent cowsay && cowsay ok >/dev/null'
   check "admin installs another Node.js version without sudo" as_admin 'fnm install 24 >/dev/null 2>&1 && fnm exec --using=24 node -v | grep -q "^v24"'
   check "admin creates a venv with uv" as_admin 'uv venv -q ~/venv && ~/venv/bin/python -V'

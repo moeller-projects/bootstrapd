@@ -54,6 +54,7 @@ After updating, the first `apply` runs every module once, because older state fi
 - Rollback no longer fails if a directory it should remove is already gone.
 - Rollback restores the content of dotfiles that are symlinks. It used to restore only the link.
 - Rollback ends the sessions of `deploy` and `agent` before it removes the accounts, which failed while they had processes.
+- The Quadlet example runs a web server. It used to start a container that ended at once, every 10 seconds. Debian 12 no longer gets it, because its Podman 4.3 does not support Quadlets.
 - Fixes in `lib/` and `files/` reach servers that are already set up: every module runs once after they change. Only a change in the module's own file used to count.
 - `rollback` finishes even if the SSH connection drops. Ctrl-C ends it after the current step, and running it again undoes the rest.
 - Rollback keeps the steps that failed, so that running it again can finish them. It used to forget them.

@@ -132,13 +132,28 @@ mod_40_podman_install()
   # Lingering lets user services (Quadlets) start without an open session.
   ensure_linger "$ADMIN_USER"
 
-  # An example to copy to ~/.config/containers/systemd/.
+  _install_quadlet_example
+}
+
+# Quadlets need Podman 4.4; Debian 12 has 4.3.
+_podman_has_quadlets()
+{
+  [[ -e /usr/lib/systemd/user-generators/podman-user-generator ]]
+}
+
+_install_quadlet_example()
+{
+  local dir=/usr/share/bootstrapd/quadlets
   ensure_renamed /usr/share/bootstrapx /usr/share/bootstrapd
+  if ((!BOOTSTRAP_DRY_RUN)) && ! _podman_has_quadlets; then
+    log_info "this release's Podman does not support Quadlets; not installing the example"
+    ensure_file_absent "$dir/examples/hello.container"
+    return
+  fi
   ensure_directory /usr/share/bootstrapd 0755 root:root
-  ensure_directory /usr/share/bootstrapd/quadlets 0755 root:root
-  ensure_directory /usr/share/bootstrapd/quadlets/examples 0755 root:root
-  fs_copy "$BOOTSTRAP_FILES/quadlets/hello.container" \
-    /usr/share/bootstrapd/quadlets/examples/hello.container
+  ensure_directory "$dir" 0755 root:root
+  ensure_directory "$dir/examples" 0755 root:root
+  fs_copy "$BOOTSTRAP_FILES/quadlets/hello.container" "$dir/examples/hello.container"
 }
 
 mod_40_podman_validate()
