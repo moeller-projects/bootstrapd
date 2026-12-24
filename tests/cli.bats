@@ -92,3 +92,12 @@ teardown()
   grep -qx 'bootstrap.sh' "$TEST_TMPDIR/list"
   refute grep -E '^(\./)?(bootstrap\.conf|state/bootstrap\.log)$' "$TEST_TMPDIR/list"
 }
+
+@test "a release needs a tag that matches VERSION" {
+  git clone -q "$REPO" clone
+  cp "$REPO"/{VERSION,CHANGELOG.md} clone/
+  cp "$REPO/pipelines/release.sh" clone/pipelines/release.sh
+  cd clone
+  RELEASE_TAG="v$(cat VERSION)" bash pipelines/release.sh "$TEST_TMPDIR/out"
+  RELEASE_TAG=v0.0.1 refute bash pipelines/release.sh "$TEST_TMPDIR/out"
+}

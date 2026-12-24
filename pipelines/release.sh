@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # pipelines/release.sh — build a versioned tarball, like .github/workflows/release.yml.
 # Usage: ./pipelines/release.sh [output-dir]
+# RELEASE_TAG=v1.2.3 makes sure that the tag, VERSION, and CHANGELOG.md agree.
 set -Eeuo pipefail
 
 # shellcheck source=./_lib.sh
@@ -10,6 +11,11 @@ cd "$REPO_ROOT"
 
 version="$(cat VERSION)"
 [[ -n "$version" ]] || die "VERSION file is empty"
+
+if [[ -n "${RELEASE_TAG:-}" ]]; then
+  [[ "$RELEASE_TAG" == "v$version" ]] || die "tag $RELEASE_TAG does not match VERSION ($version)"
+  grep -qF "## [$version]" CHANGELOG.md || die "CHANGELOG.md has no section for $version"
+fi
 
 out_dir="${1:-$REPO_ROOT/release}"
 mkdir -p "$out_dir"
