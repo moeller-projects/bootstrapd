@@ -67,10 +67,11 @@ pkg_update_index()
 pkg_upgrade()
 {
   if ((BOOTSTRAP_DRY_RUN)); then
-    log_info "would apt-get -y upgrade"
+    log_info "would apt-get -y --with-new-pkgs upgrade"
     return 0
   fi
-  _apt_get -y upgrade
+  # A new kernel on Debian is a new package, which plain upgrade holds back.
+  _apt_get -y --with-new-pkgs upgrade
 }
 
 # pkg_repo_add URI NAME [SIGNED_BY] [SUITE] [COMPONENTS] — writes
