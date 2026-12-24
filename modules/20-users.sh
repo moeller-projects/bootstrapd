@@ -101,6 +101,9 @@ mod_20_users_check()
   user_exists "$AGENT_USER" || return 1
   user_exists "$DEPLOY_USER" || return 1
   [[ "$(user_shell "$DEPLOY_USER")" == "$(_deploy_shell)" ]] || return 1
+  if ! bootstrap_config_bool DEPLOY_SSH_ENABLED; then
+    ! ssh_has_managed_keys "$DEPLOY_USER" || return 1
+  fi
   user_can_sudo "$ADMIN_USER" || return 1
   [[ -f "$SUDOERS_DIR/$DEPLOY_USER" ]] || return 1
   keys="$(cat -- "$(user_home "$ADMIN_USER")/.ssh/authorized_keys")" || return 1
@@ -126,6 +129,9 @@ mod_20_users_install()
     if bootstrap_config_bool DEPLOY_SSH_ENABLED; then
       ssh_install_authorized_keys "$DEPLOY_USER" "${keys[@]}"
     fi
+  fi
+  if ! bootstrap_config_bool DEPLOY_SSH_ENABLED; then
+    ssh_remove_authorized_keys "$DEPLOY_USER"
   fi
 
   sudoers_install_snippet "$ADMIN_USER" "$(_sudoers_admin)"

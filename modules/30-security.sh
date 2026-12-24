@@ -22,7 +22,7 @@ mod_30_security_dependencies()
 }
 mod_30_security_config_keys()
 {
-  echo "ADMIN_USER DEPLOY_USER SSH_PORT SSH_ACCESS ENABLE_FAIL2BAN ENABLE_APPARMOR ENABLE_AUTO_UPDATES ENABLE_TAILSCALE"
+  echo "ADMIN_USER DEPLOY_USER AGENT_USER DEPLOY_SSH_ENABLED SSH_PORT SSH_ACCESS ENABLE_FAIL2BAN ENABLE_APPARMOR ENABLE_AUTO_UPDATES ENABLE_TAILSCALE"
 }
 
 SYSCTL_FILE=/etc/sysctl.d/99-bootstrapd.conf
@@ -32,11 +32,17 @@ FAIL2BAN_JAIL=/etc/fail2ban/jail.d/bootstrapd.conf
 # A lower limit than before could refuse the login that was just confirmed.
 _sshd_dropin()
 {
+  # A nologin shell alone still allows port forwarding.
+  local deny="$AGENT_USER"
+  if ! bootstrap_config_bool DEPLOY_SSH_ENABLED; then
+    deny+=" $DEPLOY_USER"
+  fi
   cat <<EOS
 # Managed by bootstrapd. sshd uses the first value it reads, and this file
 # sorts first. To change the port, set SSH_PORT in bootstrap.conf.
 Port $SSH_PORT
 PermitRootLogin no
+DenyUsers $deny
 PasswordAuthentication no
 PubkeyAuthentication yes
 KbdInteractiveAuthentication no
@@ -137,6 +143,7 @@ _fail2ban_ok()
 mod_30_security_check()
 {
   sshd_hardened || return 1
+  [[ "$(cat "$SSHD_DROPIN" 2>/dev/null)" == "$(_sshd_dropin)" ]] || return 1
   ufw_active || return 1
   [[ -z "$(former_sudo_users)" ]] || return 1
   [[ "$(cat "$SYSCTL_FILE" 2>/dev/null)" == "$(_sysctl_conf)" ]] || return 1

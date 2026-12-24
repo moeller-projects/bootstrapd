@@ -156,6 +156,9 @@ EOM
   ssh_install_authorized_keys "$me" "ssh-ed25519 BBBB old" "ssh-ed25519 CCCC new"
   ssh_install_authorized_keys "$me" "ssh-ed25519 CCCC new"
   [[ "$(grep -v '^#' "$TEST_TMPDIR/home/.ssh/authorized_keys")" == $'ssh-ed25519 AAAA manual\nssh-ed25519 CCCC new' ]]
+  ssh_remove_authorized_keys "$me"
+  ssh_remove_authorized_keys "$me"
+  [[ "$(cat "$TEST_TMPDIR/home/.ssh/authorized_keys")" == "ssh-ed25519 AAAA manual" ]]
 }
 
 # --- paths that unprivileged users control ---

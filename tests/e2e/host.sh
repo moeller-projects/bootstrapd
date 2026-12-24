@@ -40,6 +40,15 @@ login_with_many_keys()
   ssh "${keys[@]}" "${ssh_opts[@]}" -p "$port" admin@127.0.0.1 true </dev/null
 }
 
+# A login without a command, as for port forwarding, needs no shell. If it is
+# accepted, ssh stays connected until the timeout ends it (status 124).
+no_tunnel()
+{
+  local rc=0
+  timeout 8 ssh "${ssh_opts[@]}" -p "$port" -N "$1@127.0.0.1" </dev/null 2>/dev/null || rc=$?
+  ((rc == 255))
+}
+
 refused()
 {
   ! as "$@" true 2>/dev/null
@@ -61,7 +70,7 @@ wait_ssh()
 guest()
 {
   printf '\n=== %s (%ss) ===\n' "$1" "$SECONDS"
-  as "${guest_user:-admin}" "sudo -n bash /opt/bootstrapd/tests/e2e/guest.sh $1"
+  as "${guest_user:-admin}" "sudo -n SSH_CLIENT=\"\$SSH_CLIENT\" bash /opt/bootstrapd/tests/e2e/guest.sh $1"
 }
 
 check "fresh VM reachable as root" wait_ssh root
@@ -90,6 +99,14 @@ guest verify
 guest accounts_cannot_reach_root
 guest second_apply_is_noop
 guest new_versions_are_installed
+guest deploy_ssh_on
+check "deploy can log in" as deploy true
+guest deploy_ssh_off
+check "deploy cannot open a tunnel" no_tunnel deploy
+check "agent cannot open a tunnel, even with a key" no_tunnel agent
+check "sshd refused both because of DenyUsers" as admin \
+  'test "$(sudo journalctl -b | grep -oE "User (agent|deploy) from .* listed in DenyUsers" | cut -d" " -f2 | sort -u | wc -l)" = 2'
+as admin 'sudo rm -r /srv/agent/.ssh'
 guest rename_admin
 check "the new admin can log in" as ops 'sudo -n true'
 guest_user=ops

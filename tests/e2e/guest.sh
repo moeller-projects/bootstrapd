@@ -192,6 +192,25 @@ new_versions_are_installed()
   check "Bun is upgraded" not test "$(bun --version)" = 1.2.0
 }
 
+deploy_ssh_on()
+{
+  sed -i 's/^DEPLOY_SSH_ENABLED=.*/DEPLOY_SSH_ENABLED=true/' bootstrap.conf
+  check "DEPLOY_SSH_ENABLED=true applies" ./bootstrap.sh apply -y
+}
+
+deploy_ssh_off()
+{
+  sed -i 's/^DEPLOY_SSH_ENABLED=.*/DEPLOY_SSH_ENABLED=false/' bootstrap.conf
+  check "DEPLOY_SSH_ENABLED=false applies" ./bootstrap.sh apply -y
+  check "deploy has no keys any more" test "$(grep -c '^ssh-' /home/deploy/.ssh/authorized_keys)" = 0
+  # Even with a key, for example one that agent installed for itself.
+  install -d -m 0700 -o agent -g agent /srv/agent/.ssh
+  install -m 0600 -o agent -g agent ~admin/.ssh/authorized_keys /srv/agent/.ssh/authorized_keys
+  # The refused logins of this test would get its own address banned.
+  printf '[sshd]\nignoreip = 127.0.0.1/8 ::1 %s\n' "${SSH_CLIENT%% *}" >/etc/fail2ban/jail.d/zz-e2e.local
+  fail2ban-client reload >/dev/null
+}
+
 rename_admin()
 {
   sed -i 's/^ADMIN_USER=.*/ADMIN_USER=ops/' bootstrap.conf

@@ -50,6 +50,7 @@ T3 Code is the exception: it installs into the home directory of `agent` and run
 ```
 Port <SSH_PORT>
 PermitRootLogin no
+DenyUsers <AGENT_USER> <DEPLOY_USER, unless DEPLOY_SSH_ENABLED>
 PasswordAuthentication no
 PubkeyAuthentication yes
 KbdInteractiveAuthentication no

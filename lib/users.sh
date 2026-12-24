@@ -171,6 +171,35 @@ ssh_configured_keys()
   sed -E '/^[[:space:]]*(#|$)/d; s/^[[:space:]]+//; s/[[:space:]]+$//' <<<"${SSH_PUBLIC_KEYS:-}"
 }
 
+# _ssh_unmanaged_keys FILE — prints FILE without the managed block. Reads as the
+# user: root would copy whatever a symlink points to into their file.
+_ssh_unmanaged_keys()
+{
+  fs_as_owner "$1" awk '
+    $0 == "# BEGIN bootstrapd" {skip = 1; next}
+    $0 == "# END bootstrapd" {skip = 0; next}
+    !skip' "$1"
+}
+
+# ssh_has_managed_keys USER
+ssh_has_managed_keys()
+{
+  local key_file
+  key_file="$(user_home "$1")/.ssh/authorized_keys"
+  fs_as_owner "$key_file" grep -qxF "# BEGIN bootstrapd" "$key_file" 2>/dev/null
+}
+
+# ssh_remove_authorized_keys USER — removes the managed block. Keys that were
+# added by hand stay.
+ssh_remove_authorized_keys()
+{
+  local user="$1" key_file
+  user_exists "$user" && ssh_has_managed_keys "$user" || return 0
+  key_file="$(user_home "$user")/.ssh/authorized_keys"
+  log_info "removing the SSH keys of $user"
+  ensure_file "$key_file" "$(_ssh_unmanaged_keys "$key_file")"$'\n' 0600 "$user:$(id -gn -- "$user")"
+}
+
 # ssh_install_authorized_keys USER KEY...
 # Keeps the given keys in a managed block of authorized_keys. Keys outside the
 # block, such as ones added by hand, are left alone.
@@ -197,11 +226,7 @@ ssh_install_authorized_keys()
   keys="$(printf '%s\n' "$@")"
   fs_refuse_symlink "$key_file" || return 1
   if [[ -f "$key_file" ]]; then
-    # As the user: root would copy whatever a symlink points to into their file.
-    other="$(fs_as_owner "$key_file" awk '
-      $0 == "# BEGIN bootstrapd" {skip = 1; next}
-      $0 == "# END bootstrapd" {skip = 0; next}
-      !skip' "$key_file" | grep -vxF -- "$keys" || true)"
+    other="$(_ssh_unmanaged_keys "$key_file" | grep -vxF -- "$keys" || true)"
   fi
   if grep -qvE '^[[:space:]]*(#|$)' <<<"$other"; then
     log_warn "$key_file has keys that are not in SSH_PUBLIC_KEYS; keeping them"

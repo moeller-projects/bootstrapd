@@ -193,6 +193,12 @@ teardown()
   [[ -f "$SUDOERS_DIR/old" && "$groups" == "old sudo" ]]
 }
 
+@test "30-security: agent never gets SSH, deploy only if enabled" {
+  grep -qx "DenyUsers agent deploy" <(_sshd_dropin)
+  DEPLOY_SSH_ENABLED=true
+  grep -qx "DenyUsers agent" <(_sshd_dropin)
+}
+
 @test "30-security: hardening does not limit how many keys a client may offer" {
   refute grep -qi MaxAuthTries <(_sshd_dropin)
 }
