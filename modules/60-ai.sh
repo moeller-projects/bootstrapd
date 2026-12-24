@@ -85,6 +85,24 @@ mod_60_ai_install()
   ensure_linger "$AGENT_USER"
 }
 
+mod_60_ai_upgrade()
+{
+  local key cmd package
+  local -a packages=()
+  while read -r key cmd package; do
+    if bootstrap_config_bool "$key"; then
+      packages+=("$package@latest")
+    fi
+  done < <(_ai_npm_tools)
+  if ((${#packages[@]})); then
+    npm_install_global "${packages[@]}"
+  fi
+  if bootstrap_config_bool ENABLE_OLLAMA; then
+    bootstrap_action_confirm "upgrade Ollama with the vendor's installer (unpinned)" 0
+    net_run_installer https://ollama.com/install.sh
+  fi
+}
+
 mod_60_ai_validate()
 {
   local rc=0 key cmd package

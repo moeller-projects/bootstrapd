@@ -364,6 +364,14 @@ teardown()
   [[ "$installed" == "dotnet-sdk-10.0" ]]
 }
 
+@test "60-ai upgrades only the tools that are enabled" {
+  local upgraded=""
+  npm_install_global() { upgraded="$*"; }
+  ENABLE_OPENCLAW=false ENABLE_PI=false ENABLE_CODEX=true ENABLE_CLAUDE=true
+  mod_60_ai_upgrade
+  [[ "$upgraded" == "@openai/codex@latest @anthropic-ai/claude-code@latest" ]]
+}
+
 @test "50-dev: an npm prefix chosen by the admin is kept" {
   user_exists() { return 0; }
   user_home() { printf '%s\n' "$TEST_TMPDIR"; }

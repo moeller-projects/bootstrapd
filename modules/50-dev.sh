@@ -287,6 +287,27 @@ mod_50_dev_install()
   _install_t3code
 }
 
+# The newest patch release of Node.js and Python, and the current Bun and ruff.
+mod_50_dev_upgrade()
+{
+  bootstrap_action_confirm "upgrade Node.js, Python, Bun, and ruff" 0
+  if ((BOOTSTRAP_DRY_RUN)); then
+    log_info "would upgrade Node.js, Python, Bun, and ruff"
+    return 0
+  fi
+  FNM_DIR="$FNM_ROOT" /usr/local/bin/fnm install "$NODE_VERSION"
+  FNM_DIR="$FNM_ROOT" /usr/local/bin/fnm default "$NODE_VERSION"
+  npm_install_global bun@latest
+  # The distro's own Python is upgraded by apt.
+  if [[ "$(readlink "/usr/local/bin/python$PYTHON_VERSION")" == /opt/uv/* ]]; then
+    UV_PYTHON_INSTALL_DIR=/opt/uv/python UV_PYTHON_BIN_DIR=/usr/local/bin \
+      uv python upgrade "$PYTHON_VERSION"
+  fi
+  if [[ "$(readlink /usr/local/bin/ruff)" == /opt/uv/* ]]; then
+    UV_TOOL_DIR=/opt/uv/tools UV_TOOL_BIN_DIR=/usr/local/bin uv tool upgrade ruff
+  fi
+}
+
 mod_50_dev_validate()
 {
   local rc=0 cmd

@@ -25,7 +25,7 @@ teardown()
 
 @test "documented flags are accepted" {
   local flag
-  for flag in --verbose -v --debug --dry-run --safe --force --interactive -y; do
+  for flag in --verbose -v --debug --dry-run --safe --force --upgrade --interactive -y; do
     ./bootstrap.sh "$flag" version
   done
   ./bootstrap.sh -h | grep -q '^Usage:'
@@ -68,7 +68,7 @@ teardown()
     "$PWD" "$PWD" "$PWD" "$PWD" >bin/git
   chmod +x bin/git
   run env PATH="$PWD/bin:$PATH" bash ./bootstrap.sh update -y --only 10-base
-  [[ "$output" == *"NEW apply -y --only 10-base"* ]]
+  [[ "$output" == *"NEW apply --upgrade -y --only 10-base"* ]]
 }
 
 @test "release contains tracked files only" {

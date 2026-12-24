@@ -184,6 +184,10 @@ new_versions_are_installed()
   check "validate reports an outdated tool" grep -q '^NEED  55-shell' <(./bootstrap.sh validate)
   check "apply updates it" ./bootstrap.sh apply -y --only 55-shell
   check "the tool is the pinned version" grep -q mikefarah <(yq --version)
+  npm install --global --prefix /usr/local --silent bun@1.2.0 </dev/null
+  check "Bun is old now" test "$(bun --version)" = 1.2.0
+  check "apply --upgrade succeeds" ./bootstrap.sh apply -y --upgrade
+  check "Bun is upgraded" not test "$(bun --version)" = 1.2.0
 }
 
 move_ssh_port()

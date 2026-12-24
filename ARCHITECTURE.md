@@ -44,7 +44,7 @@ for each module (in order, gated by stage / --only):
 | `validate` | runner_plan + runner_pending_reason | List modules that apply would run, and why |
 | `status` | read state files | Print last-known module status |
 | `doctor` | doctor_run | Diagnostics; exits 1 if a check fails |
-| `update` | git pull + apply | Pull latest framework and re-apply with it |
+| `update` | git pull + apply --upgrade | Pull latest framework, re-apply with it, and upgrade software |
 | `backup` | tar state/ + bootstrap.conf | Snapshot |
 | `restore` | tar extract | Restore from snapshot |
 | `rollback` | runner_rollback_all | Undo module(s) |
@@ -85,6 +85,7 @@ mod_NN_name_install()      { ... }                # apply changes (idempotent)
 mod_NN_name_validate()     { ... return 0; }      # post-install sanity check
 mod_NN_name_rollback()     { ... }                # runs after recorded changes were undone
 mod_NN_name_config_keys()  { echo "SSH_PORT"; }   # optional: keys that re-run the module
+mod_NN_name_upgrade()      { ... }                # optional: runs with --upgrade, before validate
 ```
 
 ### Module processes

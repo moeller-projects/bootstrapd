@@ -23,6 +23,7 @@ After updating, the first `apply` runs every module once, because older state fi
 - Root no longer follows symlinks that `agent` or `deploy` put into their own directories. `agent` could replace `/srv/agent/cache` with a link and get any directory of root's at the next `apply`.
 
 ### Added
+- `apply --upgrade` upgrades system packages, Node.js, Python, Bun, ruff, and the AI tools. `update` uses it. These stayed at the version that was current when they were installed.
 - `65-caddy` implements `ENABLE_CADDY`. `ENABLE_TMUX`, `ENABLE_MONITORING`, `ENABLE_PODMAN`, `PYTHON_VERSION`, and `DEPLOY_SUDO_RESTRICTED=false` now have an effect.
 - `ENABLE_T3CODE` installs T3 Code as a service of the agent user. `doctor` fails if T3 Code runs as root.
 - `make e2e` installs bootstrapd in VMs with Debian 12, Debian 13, and Ubuntu 24.04.

@@ -34,7 +34,7 @@ apply                  Reconcile the system to bootstrap.conf
 validate               Verify modules and config without applying
 status                 Show the recorded state of every module
 doctor                 Run the diagnostic suite; exits 1 if a check fails
-update                 Pull the latest framework and re-apply
+update                 Pull the latest framework, re-apply, and upgrade software
 backup [DIR]           Snapshot state and config
 restore SNAPSHOT       Restore state from a snapshot tarball
 rollback [MODULE]      Undo recorded changes
@@ -42,7 +42,7 @@ clean                  Remove transient logs and tmp files
 version                Print version
 ```
 
-Common options on `apply/validate/status/update`: `--safe`, `--force`, `--dry-run`, `--interactive`, `--non-interactive`, `--verbose`, `--debug`, `--only MODULE`, `--stage N`, `--config FILE`.
+Common options on `apply/validate/status/update`: `--safe`, `--force`, `--upgrade`, `--dry-run`, `--interactive`, `--non-interactive`, `--verbose`, `--debug`, `--only MODULE`, `--stage N`, `--config FILE`.
 
 `--interactive` confirms each pending state-changing action. Each prompt accepts `y` to execute, `s` to skip reversible work, or `q` to abort and roll back the current module transaction. Use `--non-interactive` for CI and cloud-init.
 

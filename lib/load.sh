@@ -3,7 +3,7 @@
 # Needs BOOTSTRAP_LIB. Used by bootstrap.sh, module-exec.sh, and the tests.
 set -Eeuo pipefail
 
-: "${BOOTSTRAP_DRY_RUN:=0}" "${BOOTSTRAP_VERBOSE:=0}" "${BOOTSTRAP_DEBUG:=0}" "${BOOTSTRAP_FORCE:=0}"
+: "${BOOTSTRAP_DRY_RUN:=0}" "${BOOTSTRAP_VERBOSE:=0}" "${BOOTSTRAP_DEBUG:=0}" "${BOOTSTRAP_FORCE:=0}" "${BOOTSTRAP_UPGRADE:=0}"
 
 # shellcheck source=lib/system.sh
 . "$BOOTSTRAP_LIB/system.sh"

@@ -374,6 +374,23 @@ EOM
   [[ "$(installed)" == "10-a 10-a 10-a " ]]
 }
 
+@test "--upgrade upgrades modules that are up to date, inside a transaction" {
+  make_module 10-a <<'EOM'
+mod_10_a_upgrade() { ensure_file "$BOOTSTRAP_ROOT/conf" "upgraded"; ((BOOTSTRAP_DRY_RUN)) || echo up >>"$BOOTSTRAP_ROOT/installed"; }
+EOM
+  make_module 20-b </dev/null
+  runner_run_all
+  BOOTSTRAP_UPGRADE=1
+  runner_run_all
+  [[ "$(installed)" == "10-a 20-b up " ]]
+  BOOTSTRAP_DRY_RUN=1
+  runner_run_all
+  [[ "$(installed)" == "10-a 20-b up " ]]
+  BOOTSTRAP_DRY_RUN=0
+  runner_rollback_all 10-a
+  [[ ! -e "$TEST_TMPDIR/conf" ]]
+}
+
 @test "--only with a typo is an error" {
   make_module 10-a </dev/null
   BOOTSTRAP_ONLY=10-typo

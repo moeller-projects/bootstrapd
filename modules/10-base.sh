@@ -84,6 +84,13 @@ APT::Periodic::Download-Upgradeable-Packages "1";
   ensure_service_running chrony
 }
 
+mod_10_base_upgrade()
+{
+  pkg_update_index
+  bootstrap_action_confirm "upgrade installed system packages" 0
+  pkg_upgrade
+}
+
 mod_10_base_validate()
 {
   local p rc=0

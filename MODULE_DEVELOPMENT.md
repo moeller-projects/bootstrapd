@@ -31,6 +31,8 @@ The runner builds the function name from the file name, with dashes replaced by 
 
 A module can also define `mod_NN_name_config_keys()`, which prints the `bootstrap.conf` keys it reads. The module then runs again when one of them changes. Without it, any config change re-runs the module.
 
+If a module installs software that nothing else keeps current, define `mod_NN_name_upgrade()`. It runs with `apply --upgrade` and `update`, after `install()` if that is due, and before `validate()`.
+
 ### `check()` semantics
 
 - Return `0` if the module's desired state is already present.

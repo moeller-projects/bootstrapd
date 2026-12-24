@@ -21,6 +21,7 @@ export BOOTSTRAP_LOG_FORMAT="${BOOTSTRAP_LOG_FORMAT:-text}"
 export BOOTSTRAP_CMD="apply"
 export BOOTSTRAP_DRY_RUN=0
 export BOOTSTRAP_FORCE=0
+export BOOTSTRAP_UPGRADE=0
 export BOOTSTRAP_SAFE=1
 export BOOTSTRAP_VERBOSE=0
 export BOOTSTRAP_DEBUG=0
@@ -50,7 +51,7 @@ Commands:
   validate               Verify modules and config without applying
   status                 Show the recorded state of every module
   doctor                 Run the diagnostic suite; exits 1 if a check fails
-  update                 Pull the latest framework and re-apply
+  update                 Pull the latest framework, re-apply, and upgrade software
   backup [DIR]           Snapshot state and config to DIR (default ./backups)
   restore SNAPSHOT       Restore state from a snapshot tarball
   rollback [MODULE]      Undo recorded changes; with MODULE, only that module's
@@ -61,6 +62,7 @@ Commands:
 Options:
   --safe                 Default safety mode (also default)
   --force                Re-run every module; safety gates still apply
+  --upgrade              With apply: also upgrade installed packages and tools
   --dry-run              Plan and report without mutating
   --interactive          Confirm each state-changing action
   --non-interactive, -y  Never prompt; automatic safety checks still apply
@@ -92,13 +94,14 @@ parse_args()
         (($# >= 2)) || die "$1 needs a value"
         BOOTSTRAP_APPLY_FLAGS+=("$1" "$2")
         ;;
-      --dry-run | --force | --safe | --interactive | --non-interactive | -y | --debug | --verbose | -v)
+      --dry-run | --force | --upgrade | --safe | --interactive | --non-interactive | -y | --debug | --verbose | -v)
         BOOTSTRAP_APPLY_FLAGS+=("$1")
         ;;
     esac
     case "$1" in
       --dry-run) BOOTSTRAP_DRY_RUN=1 ;;
       --force) BOOTSTRAP_FORCE=1 ;;
+      --upgrade) BOOTSTRAP_UPGRADE=1 ;;
       --safe) BOOTSTRAP_SAFE=1 ;;
       --interactive) BOOTSTRAP_INTERACTIVE=1 ;;
       --non-interactive | -y) BOOTSTRAP_NON_INTERACTIVE=1 ;;
@@ -224,7 +227,7 @@ main_update()
     log_warn "no .git in $BOOTSTRAP_ROOT; skipping pull"
   fi
   # Start over: this process still has the old libraries loaded.
-  exec bash "$BOOTSTRAP_ROOT/bootstrap.sh" apply "${BOOTSTRAP_APPLY_FLAGS[@]}"
+  exec bash "$BOOTSTRAP_ROOT/bootstrap.sh" apply --upgrade "${BOOTSTRAP_APPLY_FLAGS[@]}"
 }
 
 main_backup()

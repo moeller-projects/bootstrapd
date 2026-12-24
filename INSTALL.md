@@ -105,7 +105,9 @@ If T3 Code already runs as root, see [TROUBLESHOOTING.md](TROUBLESHOOTING.md#sym
 
 ## Upgrades
 
-`sudo ./bootstrap.sh update` pulls the latest version and applies it. A module runs again if its code changed, a config key it uses changed, or the system no longer matches.
+`sudo ./bootstrap.sh update` pulls the latest version, applies it, and upgrades system packages, Node.js, Python, Bun, ruff, and the AI tools. `apply --upgrade` does the same without pulling. Major versions stay as configured in `bootstrap.conf`.
+
+A plain `apply` upgrades nothing that works. A module runs again if its code changed, a config key it uses changed, a pinned version changed, or the system no longer matches.
 
 For a manually controlled upgrade:
 

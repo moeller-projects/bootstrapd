@@ -154,7 +154,7 @@ runner_exec()
   local id="$1" phase="$2"
   export BOOTSTRAP_ROOT BOOTSTRAP_LIB BOOTSTRAP_MODULES BOOTSTRAP_STATE BOOTSTRAP_CONFIG
   export BOOTSTRAP_FILES BOOTSTRAP_TEMPLATES BOOTSTRAP_ACTION_INPUT
-  export BOOTSTRAP_DRY_RUN BOOTSTRAP_VERBOSE BOOTSTRAP_DEBUG BOOTSTRAP_FORCE
+  export BOOTSTRAP_DRY_RUN BOOTSTRAP_VERBOSE BOOTSTRAP_DEBUG BOOTSTRAP_FORCE BOOTSTRAP_UPGRADE
   export BOOTSTRAP_INTERACTIVE BOOTSTRAP_NON_INTERACTIVE
   # 8 is the lock; a daemon started by a module must not keep it.
   bash "$BOOTSTRAP_LIB/module-exec.sh" "$id" "$phase" 8>&-
@@ -235,10 +235,18 @@ runner_dependencies_met()
   return 1
 }
 
+# runner_upgrades ID — true if --upgrade was given and the module has something to
+# upgrade, in its optional function mod_NN_name_upgrade.
+runner_upgrades()
+{
+  ((BOOTSTRAP_UPGRADE)) && declare -F -- "$(_module_function_name "$1" upgrade)" >/dev/null
+}
+
 # Run a single module end to end.
 runner_run_module()
 {
   local id="$1"
+  local -a phases=()
   local desc stage reason
   desc="$("$(_module_function_name "$id" description)")"
   stage="$("$(_module_function_name "$id" stage)")"
@@ -257,25 +265,34 @@ runner_run_module()
   fi
 
   reason="$(runner_pending_reason "$id")"
+  if [[ -n "$reason" ]]; then
+    phases+=(install)
+  fi
+  if runner_upgrades "$id"; then
+    phases+=(upgrade)
+    reason="${reason:-upgrade requested}"
+  fi
   if [[ -z "$reason" ]]; then
     log_success "$id is up to date"
     return 0
   fi
   log_info "$id: $reason"
 
+  local phase
   if ((BOOTSTRAP_DRY_RUN)); then
-    if ! runner_exec "$id" install; then
-      log_error "$id dry run failed"
-      return 1
-    fi
+    for phase in "${phases[@]}"; do
+      if ! runner_exec "$id" "$phase"; then
+        log_error "$id dry run failed"
+        return 1
+      fi
+    done
     log_success "$id would be applied ($reason)"
     return 0
   fi
 
   rm -f -- "${BOOTSTRAP_STATE:?}/.skipped"
   bootstrap_transaction_begin "$id"
-  local phase
-  for phase in install validate; do
+  for phase in "${phases[@]}" validate; do
     if ! runner_exec "$id" "$phase"; then
       log_error "$id $phase failed; undoing its changes"
       bootstrap_transaction_abort || log_warn "$id: some changes could not be undone; to retry: rollback $id"
