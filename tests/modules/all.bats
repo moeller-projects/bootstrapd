@@ -107,6 +107,28 @@ teardown()
   [[ "$(HOME="$TEST_TMPDIR" git config --global --get-all safe.directory)" == $'*\n/mine' ]]
 }
 
+@test "30-security does not switch off the forwarding that containers use" {
+  refute grep -E '^[^#]*(ip_forward|forwarding)' <(_sysctl_conf)
+}
+
+@test "firewall rules for forwarded traffic are added once and rolled back" {
+  local FAKE_RULES="" rule="route allow in on podman+"
+  ufw_has_rule() { grep -qxF "ufw $1" <<<"$FAKE_RULES"; }
+  ufw() {
+    # Like the real one, which rejects "delete route ...".
+    case "$*" in
+      "route delete "*) shift 2; FAKE_RULES="$(grep -vxF "ufw route $*" <<<"$FAKE_RULES")"$'\n' ;;
+      *delete*) return 1 ;;
+      *) FAKE_RULES+="ufw $*"$'\n' ;;
+    esac
+  }
+  ensure_ufw_rule "$rule"
+  ensure_ufw_rule "$rule"
+  [[ "$(grep -c . <<<"$FAKE_RULES")" == 1 ]]
+  replay_rollback
+  refute ufw_has_rule "$rule"
+}
+
 @test "40-podman writes one entry per registry" {
   PODMAN_REGISTRIES="docker.io quay.io ghcr.io"
   _registries_conf | grep -qxF 'unqualified-search-registries = ["docker.io", "quay.io", "ghcr.io"]'

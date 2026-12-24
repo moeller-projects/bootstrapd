@@ -41,7 +41,7 @@ A working example is at [`examples/bootstrap.conf.example`](examples/bootstrap.c
 
 | Key | Type | Default | Description |
 |---|---|---|---|
-| `ENABLE_PODMAN` | bool | `true` | Install Podman, buildah, and skopeo, and configure rootless use for `ADMIN_USER`. |
+| `ENABLE_PODMAN` | bool | `true` | Install Podman, buildah, and skopeo, and configure rootless use for `ADMIN_USER`. The firewall lets root's containers connect out. |
 | `ENABLE_GITHUB_CLI` | bool | `true` | Install `gh`. |
 | `ENABLE_T3CODE` | bool | `false` | Install [T3 Code](https://t3.codes) and run it as a service of `AGENT_USER`. Needs `ENABLE_CLAUDE`, `ENABLE_CODEX`, or `ENABLE_PI`. See [INSTALL.md](INSTALL.md#t3-code). |
 | `NODE_VERSION` | major | `26` | Node.js major version installed with fnm. |

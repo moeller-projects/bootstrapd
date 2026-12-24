@@ -29,9 +29,21 @@ ensure_ufw_rule()
   bootstrap_action_confirm "add firewall rule: $rule" 1 || return 1
   ((BOOTSTRAP_ACTION_SKIPPED)) && return 0
   ((BOOTSTRAP_DRY_RUN)) && return 0
-  register_rollback "ufw" "ufw --force delete $rule"
+  register_rollback "ufw" "ufw_delete_rule '$rule'"
   # shellcheck disable=SC2086
   ufw $rule >/dev/null
+}
+
+# ufw_delete_rule RULE — `ufw delete` does not accept rules that start with "route".
+ufw_delete_rule()
+{
+  local rule="$1"
+  # shellcheck disable=SC2086
+  if [[ "$rule" == "route "* ]]; then
+    ufw route delete ${rule#route } >/dev/null
+  else
+    ufw --force delete $rule >/dev/null
+  fi
 }
 
 ensure_ufw_rule_absent()
@@ -43,8 +55,7 @@ ensure_ufw_rule_absent()
   ((BOOTSTRAP_ACTION_SKIPPED)) && return 0
   ((BOOTSTRAP_DRY_RUN)) && return 0
   register_rollback "ufw" "ufw $rule"
-  # shellcheck disable=SC2086
-  ufw --force delete $rule >/dev/null
+  ufw_delete_rule "$rule"
 }
 
 tailscale_connected()

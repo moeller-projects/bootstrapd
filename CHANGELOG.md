@@ -30,6 +30,7 @@ After updating, the first `apply` runs every module once, because older state fi
 - The admin user can run `npm install -g` and `fnm install` without sudo.
 
 ### Fixed
+- Containers that root runs have network access on Debian 13, where UFW blocked it, and keep it when `30-security` runs again or settings in `/etc/sysctl.d` are reloaded.
 - Rollback of `50-dev` no longer uninstalls a T3 Code that was there before.
 - Rollback restores the content of dotfiles that are symlinks. It used to restore only the link.
 - Rollback ends the sessions of `deploy` and `agent` before it removes the accounts, which failed while they had processes.

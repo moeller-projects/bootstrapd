@@ -60,8 +60,9 @@ kernel.dmesg_restrict = 1
 kernel.yama.ptrace_scope = 2
 kernel.randomize_va_space = 2
 kernel.sysrq = 0
-# IPv4: no forwarding (server use), no redirects or source routing
-net.ipv4.ip_forward = 0
+# IPv4: no redirects or source routing. Forwarding is not mentioned: it is off
+# unless something needs it, such as Podman, and turning it off again would cut
+# the network of running containers. UFW drops forwarded traffic by default.
 net.ipv4.conf.all.rp_filter = 1
 net.ipv4.conf.default.rp_filter = 1
 net.ipv4.conf.all.accept_source_route = 0

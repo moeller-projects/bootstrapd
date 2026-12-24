@@ -69,6 +69,11 @@ dry_run()
   check "dry run records no state" not compgen -G 'state/*.state' >/dev/null
 }
 
+container_online()
+{
+  podman exec "$1" wget -T 10 -qO /dev/null http://deb.debian.org/
+}
+
 first_apply_stops_at_gate()
 {
   # Any local user can write this. It must not count as a login.
@@ -94,6 +99,11 @@ verify()
   check "admin can create files in /srv/workspace" as_admin 'touch /srv/workspace/x'
   check "admin runs a rootless container by short name" as_admin 'podman run --rm alpine echo container-ok'
   check "root runs a container" podman run --rm docker.io/library/alpine true
+  podman network create e2e >/dev/null
+  podman run -q -d --name long docker.io/library/alpine sleep 7200 >/dev/null
+  podman run -q -d --name long2 --network e2e docker.io/library/alpine sleep 7200 >/dev/null
+  check "root's containers reach the internet" container_online long
+  check "so do those in their own network" container_online long2
   check "admin installs npm packages without sudo" as_admin 'npm install -g --silent cowsay && cowsay ok >/dev/null'
   check "admin installs another Node.js version without sudo" as_admin 'fnm install 24 >/dev/null 2>&1 && fnm exec --using=24 node -v | grep -q "^v24"'
   check "admin creates a venv with uv" as_admin 'uv venv -q ~/venv && ~/venv/bin/python -V'
@@ -159,6 +169,10 @@ second_apply_is_noop()
   check "second apply changes nothing" unchanged "$before"
   check "forced apply succeeds" ./bootstrap.sh apply -y --force
   check "forced apply changes nothing" unchanged "$before"
+  check "running containers keep their network" container_online long
+  check "so do those in their own network" container_online long2
+  podman rm -f -t 0 long long2 >/dev/null
+  podman network rm e2e >/dev/null
   check "admin still reads .bashrc" as_admin 'cat ~/.bashrc >/dev/null'
 }
 

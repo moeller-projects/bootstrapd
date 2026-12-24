@@ -19,6 +19,15 @@ mod_40_podman_config_keys()
   echo "ENABLE_PODMAN ADMIN_USER PODMAN_STORAGE PODMAN_REGISTRIES"
 }
 
+# What root's containers need from UFW: a way out, and the name server that Podman
+# runs on the host for networks other than the default. Netavark brings its own
+# nftables rules, but UFW's default to drop still applies (Debian 13). Rootless
+# containers are ordinary processes to the firewall.
+PODMAN_UFW_RULES=(
+  "route allow in on podman+"
+  "allow in on podman+ to any port 53"
+)
+
 # "docker.io quay.io" -> "docker.io", "quay.io"
 _registries_conf()
 {
@@ -65,6 +74,10 @@ mod_40_podman_check()
   for cmd in podman buildah skopeo; do
     command -v "$cmd" >/dev/null || return 1
   done
+  local rule
+  for rule in "${PODMAN_UFW_RULES[@]}"; do
+    ufw_has_rule "$rule" || return 1
+  done
   # Fails if registries.conf or storage.conf is broken.
   podman info >/dev/null 2>&1
 }
@@ -80,6 +93,11 @@ mod_40_podman_install()
     dbus-user-session
   # Podman only recommends these. Which ones it uses depends on its version.
   ensure_packages_available passt netavark aardvark-dns containernetworking-plugins crun catatonit
+
+  local rule
+  for rule in "${PODMAN_UFW_RULES[@]}"; do
+    ensure_ufw_rule "$rule"
+  done
 
   _ensure_subids /etc/subuid "$ADMIN_USER"
   _ensure_subids /etc/subgid "$ADMIN_USER"
