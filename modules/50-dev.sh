@@ -10,6 +10,8 @@
 set -Eeuo pipefail
 
 FNM_ROOT=/opt/fnm
+FNM_BIN="${FNM_BIN:-/usr/local/bin/fnm}"
+NODE_LINK="${NODE_LINK:-/usr/local/bin/node}"
 
 mod_50_dev_description()
 {
@@ -61,7 +63,8 @@ _install_node_with_fnm()
 
   ensure_packages libatomic1 unzip
   ensure_directory "$FNM_ROOT" 0755 root:root
-  if [[ -L /usr/local/bin/fnm ]] || ! net_release_current fnm; then
+  # Another fnm on PATH is left alone, but cannot stand in for this one.
+  if [[ -L "$FNM_BIN" || ! -x "$FNM_BIN" ]] || ! net_release_current fnm; then
     log_info "installing fnm"
     bootstrap_action_confirm "install fnm" 1
     ((BOOTSTRAP_ACTION_SKIPPED)) && return 0
@@ -86,8 +89,8 @@ fi
     return 0
   fi
 
-  FNM_DIR="$FNM_ROOT" /usr/local/bin/fnm install "$node_major"
-  FNM_DIR="$FNM_ROOT" /usr/local/bin/fnm default "$node_major"
+  FNM_DIR="$FNM_ROOT" "$FNM_BIN" install "$node_major"
+  FNM_DIR="$FNM_ROOT" "$FNM_BIN" default "$node_major"
   for command_name in node npm npx; do
     ensure_symlink "/usr/local/bin/${command_name}" \
       "$FNM_ROOT/aliases/default/bin/${command_name}"
@@ -312,8 +315,11 @@ mod_50_dev_upgrade()
     log_info "would upgrade Node.js, Python, Bun, and ruff"
     return 0
   fi
-  FNM_DIR="$FNM_ROOT" /usr/local/bin/fnm install "$NODE_VERSION"
-  FNM_DIR="$FNM_ROOT" /usr/local/bin/fnm default "$NODE_VERSION"
+  # A Node.js that came from elsewhere is upgraded by whoever installed it.
+  if [[ "$(readlink "$NODE_LINK")" == "$FNM_ROOT"/* && -x "$FNM_BIN" ]]; then
+    FNM_DIR="$FNM_ROOT" "$FNM_BIN" install "$NODE_VERSION"
+    FNM_DIR="$FNM_ROOT" "$FNM_BIN" default "$NODE_VERSION"
+  fi
   npm_install_global bun@latest
   # The distro's own Python is upgraded by apt.
   if [[ "$(readlink "/usr/local/bin/python$PYTHON_VERSION")" == /opt/uv/* ]]; then

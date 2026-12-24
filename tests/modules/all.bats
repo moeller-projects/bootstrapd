@@ -151,6 +151,23 @@ teardown()
   refute _auto_upgrades_left_on
 }
 
+@test "50-dev: upgrades only the Node.js that bootstrapd installed" {
+  local calls=""
+  FNM_BIN="$TEST_TMPDIR/fnm" NODE_LINK="$TEST_TMPDIR/node"
+  npm_install_global() { calls+="npm:$1 "; }
+  readlink() { [[ "$1" != "$NODE_LINK" || ! -L "$1" ]] || command readlink "$1"; }
+  uv() { return 1; }
+  mod_50_dev_upgrade
+  [[ "$calls" == "npm:bun@latest " ]]
+  printf '#!/bin/sh\necho "$*" >>"%s/ran"\n' "$TEST_TMPDIR" >"$FNM_BIN"
+  chmod +x "$FNM_BIN"
+  mod_50_dev_upgrade
+  [[ ! -e "$TEST_TMPDIR/ran" ]]
+  ln -s "$FNM_ROOT/aliases/default/bin/node" "$NODE_LINK"
+  mod_50_dev_upgrade
+  [[ "$(cat "$TEST_TMPDIR/ran")" == "install $NODE_VERSION"$'\n'"default $NODE_VERSION" ]]
+}
+
 @test "50-dev: turning ENABLE_T3CODE off stops the service" {
   local ran=""
   user_run() { shift; case "$*" in *is-active*) return 1 ;; *) ran+="$* " ;; esac; }
