@@ -63,6 +63,7 @@ After updating, the first `apply` runs every module once, because older state fi
 - The invalid AppArmor file `/etc/apparmor.d/boot_profile`.
 
 ### Changed
+- The tools and GitHub Actions that check this repository have pinned versions and, where they are downloaded directly, checksums.
 - `tailscale` and `pigeons` run after SSH hardening.
 - Renamed the project from BootstrapX to bootstrapd in all output, docs, URLs, artifact names, and managed paths. When the affected modules' install step next runs, existing `bootstrapx` files and shell blocks are renamed in place.
 
