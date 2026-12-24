@@ -325,6 +325,17 @@ EOM
   [[ -e "$TEST_TMPDIR/undone" ]]
 }
 
+@test "an account is removed once its processes have ended" {
+  local calls="" left=2
+  user_exists() { :; }
+  loginctl() { calls+="$1 "; }
+  pgrep() { ((left-- > 0)); }
+  sleep() { calls+="wait "; }
+  userdel() { calls+="userdel"; }
+  user_remove_account deploy
+  [[ "$calls" == "disable-linger terminate-user wait wait userdel" ]]
+}
+
 # --- reconciliation and selection ---
 
 @test "apply --dry-run changes nothing and records nothing" {

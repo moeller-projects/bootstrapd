@@ -106,4 +106,6 @@ guest rollback_security
 port=$((port - 1))
 check "root can log in again after rolling back 30-security" wait_ssh root
 check "admin keeps access after the rollback" as admin 'sudo -n true'
+guest rollback_everything
+check "root can log in after the full rollback" as root true
 printf '\nall checks passed in %ss\n' "$SECONDS"

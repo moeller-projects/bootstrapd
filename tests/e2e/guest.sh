@@ -267,4 +267,15 @@ rollback_security()
   check "other modules keep their state" test "$(state 40-podman)" = ok
 }
 
+rollback_everything()
+{
+  # Something that deploy still runs must not keep the account alive.
+  systemd-run -q --uid=deploy --unit=busy-deploy sleep 600
+  check "full rollback succeeds" ./bootstrap.sh rollback
+  check "deploy and agent are gone" not getent passwd deploy agent
+  check "nothing is left to roll back" test ! -e state/rollback.tsv
+  check "admin keeps sudo" as_admin 'sudo -n true'
+  check "firewall is off again" grep -q inactive <(ufw status)
+}
+
 "$1"

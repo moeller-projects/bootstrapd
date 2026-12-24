@@ -60,6 +60,16 @@ user_remove_account()
     log_info "would userdel $name"
     return 0
   fi
+  # userdel refuses while the user has processes. Give sessions a moment to end,
+  # then stop what is left: processes must not outlive their account.
+  loginctl disable-linger "$name" 2>/dev/null || true
+  loginctl terminate-user "$name" 2>/dev/null || true
+  local i
+  for ((i = 0; i < 20; i++)); do
+    pgrep -u "$name" >/dev/null || break
+    ((i < 10)) || pkill -KILL -u "$name" || true
+    sleep 0.5
+  done
   userdel -- "$name"
 }
 

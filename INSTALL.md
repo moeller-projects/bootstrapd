@@ -141,7 +141,7 @@ bootstrapd writes nothing outside its own directory except via the modules. To u
 sudo /opt/bootstrapd/bootstrap.sh rollback
 ```
 
-That restores every file bootstrapd changed since version 0.3, newest change first, and removes the deploy and agent accounts it created (their home directories stay). Installed packages stay too. The admin account, its SSH keys, and its sudo rule are never removed, because they may be your only way in. Preview it with `rollback --dry-run`.
+That restores every file bootstrapd changed since version 0.3, newest change first, and removes the deploy and agent accounts it created, ending whatever they still run (their home directories stay). Installed packages stay too. The admin account, its SSH keys, and its sudo rule are never removed, because they may be your only way in. Preview it with `rollback --dry-run`.
 
 To delete the framework afterwards, simply `rm -rf /opt/bootstrapd`.
 
