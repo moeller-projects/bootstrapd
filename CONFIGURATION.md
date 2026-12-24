@@ -14,7 +14,7 @@ A working example is at [`examples/bootstrap.conf.example`](examples/bootstrap.c
 | `ADMIN_USER` | username | `admin` | First non-root user. Created in stage 1. If you change it, the former admin loses sudo once the new one has logged in; the account stays. |
 | `DEPLOY_USER` | username | `deploy` | Used by CI/CD. |
 | `AGENT_USER` | username | `agent` | Used by AI agents. |
-| `DEPLOY_SUDO_RESTRICTED` | bool | `true` | `true`: may only reload/restart services, `podman pull IMAGE`, and run `/usr/local/bin/deploy-*`. `false`: full sudo. |
+| `DEPLOY_SUDO_RESTRICTED` | bool | `true` | `true`: may only reload/restart services (not system ones or template instances such as `app@1`), `podman pull IMAGE`, and run `/usr/local/bin/deploy-*`. `false`: full sudo. |
 | `DEPLOY_SSH_ENABLED` | bool | `false` | Gives `DEPLOY_USER` the SSH keys and a login shell. `false` removes the keys again and makes sshd refuse the user. |
 | `SRV_ROOT` | path | `/srv` | Root of the shared directories. |
 

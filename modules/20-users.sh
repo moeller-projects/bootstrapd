@@ -47,9 +47,13 @@ _sudoers_deploy()
       "$DEPLOY_USER" "$DEPLOY_USER"
     return
   fi
+  # The last rule that matches wins. Services only: restarting reboot.target
+  # reboots the server. No template instances either: podman-kube@FILE runs
+  # whatever FILE says as root.
   cat <<EOS
 # bootstrapd: restricted sudo for $DEPLOY_USER (CI/CD only)
-$DEPLOY_USER ALL=(root) NOPASSWD: /usr/bin/systemctl ^(reload|restart) [A-Za-z0-9][A-Za-z0-9@_.-]*\$
+$DEPLOY_USER ALL=(root) NOPASSWD: /usr/bin/systemctl ^(reload|restart) [A-Za-z0-9][A-Za-z0-9_-]*([.]service)?\$
+$DEPLOY_USER ALL=(root) !/usr/bin/systemctl ^(reload|restart) (systemd-.*|initrd-.*|packagekit.*|debug-shell|emergency|rescue)([.]service)?\$
 $DEPLOY_USER ALL=(root) NOPASSWD: /usr/bin/podman ^pull [a-z0-9][A-Za-z0-9._/@:-]*\$
 $DEPLOY_USER ALL=(root) NOPASSWD: /usr/local/bin/deploy-*
 EOS
@@ -105,7 +109,7 @@ mod_20_users_check()
     ! ssh_has_managed_keys "$DEPLOY_USER" || return 1
   fi
   user_can_sudo "$ADMIN_USER" || return 1
-  [[ -f "$SUDOERS_DIR/$DEPLOY_USER" ]] || return 1
+  [[ "$(cat "$SUDOERS_DIR/$DEPLOY_USER" 2>/dev/null)" == "$(_sudoers_deploy)" ]] || return 1
   keys="$(cat -- "$(user_home "$ADMIN_USER")/.ssh/authorized_keys")" || return 1
   while IFS= read -r key; do
     grep -xF -- "$key" <<<"$keys" >/dev/null || return 1

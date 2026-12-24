@@ -17,7 +17,7 @@ After updating, the first `apply` runs every module once, because older state fi
 - fnm, uv, starship, and yq are pinned with SHA-256 checksums. Tailscale comes from its signed apt repository.
 - `bootstrap.conf`, state, and backups are readable by root only. Release tarballs no longer include local files such as `bootstrap.conf`.
 - Microsoft's apt repository may only supply .NET. It used to replace distro packages as well, such as Podman's `containernetworking-plugins`.
-- `deploy` can no longer pass options to `systemctl`.
+- `deploy` can no longer pass options to `systemctl`, restart units that reboot or halt the server, or restart template instances. `podman-kube@FILE` would run containers as root. Use a script in `/usr/local/bin/deploy-*` for template instances of your own.
 - Turning off `ENABLE_T3CODE`, `ENABLE_CADDY`, `ENABLE_PIGEONS`, `ENABLE_OLLAMA`, `ENABLE_FAIL2BAN`, or `ENABLE_AUTO_UPDATES` stops what bootstrapd had started. It used to keep running. [CONFIGURATION.md](CONFIGURATION.md#switching-something-off) lists what stays.
 - `agent`, and `deploy` unless `DEPLOY_SSH_ENABLED` is on, are refused by sshd. A nologin shell still let them open tunnels. Turning `DEPLOY_SSH_ENABLED` off also removes the keys.
 - After a change of `ADMIN_USER`, the former admin loses sudo as soon as the login of the new one is confirmed. `doctor` reports accounts that still have it.

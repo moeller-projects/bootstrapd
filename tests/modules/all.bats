@@ -214,6 +214,22 @@ teardown()
   visudo -c -f "$TEST_TMPDIR/sudoers"
 }
 
+@test "20-users: deploy may restart services, but not the system" {
+  local allow deny unit
+  allow="$(_sudoers_deploy | sed -n 's/.* NOPASSWD: .*systemctl //p')"
+  deny="$(_sudoers_deploy | sed -n 's/.* !.*systemctl //p')"
+  may() { [[ "$1" =~ $allow && ! "$1" =~ $deny ]]; }
+  for unit in caddy caddy.service my-app my_app2.service; do
+    may "restart $unit"
+    may "reload $unit"
+    refute may "stop $unit"
+  done
+  for unit in reboot.target systemd-reboot systemd-poweroff.service emergency rescue.service \
+    debug-shell initrd-switch-root podman-kube@-home-deploy-x.yaml --root=/tmp "caddy ssh"; do
+    refute may "restart $unit"
+  done
+}
+
 @test "20-users keeps a confirmed login only while admin and keys are the same" {
   ensure_group() { :; }
   ensure_user() { :; }

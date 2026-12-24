@@ -126,6 +126,9 @@ verify()
   check "deploy may restart services" deploy_may systemctl restart caddy
   check "deploy may pull images" deploy_may podman pull docker.io/library/alpine:latest
   check "deploy may not pass options" not deploy_may systemctl restart --root=/tmp caddy
+  check "deploy may not reboot the server" not deploy_may systemctl restart reboot.target
+  check "nor through a service" not deploy_may systemctl restart systemd-reboot.service
+  check "deploy may not run containers as root" not deploy_may systemctl restart podman-kube@-home-deploy-x.yaml
   check "deploy may not stop services" not deploy_may systemctl stop caddy
   check "caddy answers locally" curl -fsS -o /dev/null http://127.0.0.1
   check "Microsoft's repository replaces no distro package" test -z "$(microsoft_replacements)"
