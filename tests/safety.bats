@@ -305,6 +305,18 @@ EOM
   [[ "$(cat "$TEST_TMPDIR/conf")" == "second" ]]
 }
 
+@test "rollback of a directory that is gone or in use is not a failure" {
+  local me
+  me="$(id -un):$(id -gn)"
+  ensure_directory "$TEST_TMPDIR/gone" 0755 "$me"
+  ensure_directory "$TEST_TMPDIR/used" 0755 "$me"
+  ensure_directory "$TEST_TMPDIR/empty" 0755 "$me"
+  rmdir "$TEST_TMPDIR/gone"
+  touch "$TEST_TMPDIR/used/file"
+  replay_rollback
+  [[ -e "$TEST_TMPDIR/used/file" && ! -e "$TEST_TMPDIR/empty" ]]
+}
+
 @test "a failed rollback step is kept, with older ones of the same target, and can be retried" {
   register_rollback a 'echo a1 >>"$TEST_TMPDIR/undone"'
   register_rollback b 'echo b >>"$TEST_TMPDIR/undone"'

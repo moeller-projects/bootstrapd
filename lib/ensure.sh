@@ -185,8 +185,7 @@ ensure_directory()
   if ((BOOTSTRAP_DRY_RUN)); then
     return 0
   fi
-  # Leave the directory alone on rollback if something is in it by then.
-  printf -v cmd 'fs_as_owner %q rmdir --ignore-fail-on-non-empty -- %q' "$dir" "$dir"
+  printf -v cmd 'fs_remove_empty_dir %q' "$dir"
   register_rollback "$dir" "$cmd"
   fs_as_owner "$dir" mkdir -p -- "$dir" || return 1
   fs_set_permission "$dir" "$mode" "$owner" || return 1

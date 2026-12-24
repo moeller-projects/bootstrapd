@@ -197,6 +197,15 @@ fs_as_owner()
   fi
 }
 
+# fs_remove_empty_dir PATH — the inverse of creating a directory. Leaves it alone
+# if something is in it by now, and succeeds if somebody has removed it already.
+fs_remove_empty_dir()
+{
+  # shellcheck disable=SC2016  # $1 belongs to the inner shell
+  fs_as_owner "$1" sh -c '
+    [ -L "$1" ] || [ ! -d "$1" ] || rmdir --ignore-fail-on-non-empty -- "$1"' sh "$1"
+}
+
 # fs_track PATH — registers the exact inverse of whatever is about to happen to
 # PATH: restore this very backup if it exists, remove it if it does not.
 fs_track()
