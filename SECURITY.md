@@ -14,8 +14,9 @@ The framework's defenses:
 6. **Admin access is never rolled back.** The admin account, its keys, and its sudo rule survive failures and `rollback`.
 7. **Untrusted directories.** In directories that `agent` or `deploy` control, root does not follow symlinks and writes with the rights of that user. Otherwise a symlink could give them files that belong to root.
 8. **Repositories run code.** Git runs commands that a repository configures. Only admin can write to `/srv/repos`, and admin's Git refuses repositories that belong to someone else.
-9. **Interactive control.** `--interactive` confirms each pending mutation. Non-reversible actions display a warning and require explicit confirmation.
-10. **Dry-run.** `--dry-run` prints the plan and changes nothing, for `apply` and `rollback`.
+9. **Private homes.** Other users cannot look into the homes of admin and deploy, so AI agents cannot read files such as `~/.env`. Debian 12 creates homes that everyone can read. Share files in `/srv` instead.
+10. **Interactive control.** `--interactive` confirms each pending mutation. Non-reversible actions display a warning and require explicit confirmation.
+11. **Dry-run.** `--dry-run` prints the plan and changes nothing, for `apply` and `rollback`.
 
 ## Who can reach SSH
 

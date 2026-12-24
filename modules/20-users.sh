@@ -129,6 +129,7 @@ mod_20_users_check()
   for user in $(former_service_accounts); do
     ! service_account_open "$user" || return 1
   done
+  ! user_home_open "$ADMIN_USER" && ! user_home_open "$DEPLOY_USER" || return 1
   user_can_sudo "$ADMIN_USER" || return 1
   [[ "$(cat "$SUDOERS_DIR/$DEPLOY_USER" 2>/dev/null)" == "$(_sudoers_deploy)" ]] || return 1
   keys="$(cat -- "$(user_home "$ADMIN_USER")/.ssh/authorized_keys")" || return 1
@@ -153,6 +154,10 @@ mod_20_users_install()
     service_account_close "$user"
     _hand_over_agent_files "$user"
   done
+
+  # Otherwise agent could read files such as ~/.env.
+  ensure_home_private "$ADMIN_USER"
+  ensure_home_private "$DEPLOY_USER"
 
   # agent NEVER gets SSH keys — sandbox by construction.
   if ((${#keys[@]})); then

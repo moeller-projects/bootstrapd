@@ -113,6 +113,28 @@ ensure_linger()
   loginctl enable-linger "$user"
 }
 
+# user_home_open NAME — true if other users can look into the home directory.
+# useradd makes it so on Debian 12. Homes outside /home, such as /var/www of
+# www-data, may have to be open.
+user_home_open()
+{
+  local home mode
+  home="$(user_home "$1")"
+  [[ "$home" == /home/* && -d "$home" ]] || return 1
+  mode="$(stat -Lc '%a' -- "$home")"
+  ((8#$mode & 8#007))
+}
+
+# ensure_home_private NAME
+ensure_home_private()
+{
+  local home mode
+  user_home_open "$1" || return 0
+  home="$(user_home "$1")"
+  mode="$(stat -Lc '%a' -- "$home")"
+  ensure_permission "$home" "$(printf '0%o' $((8#$mode & 8#770)))"
+}
+
 # --- former service accounts ---
 # state/service-accounts lists every account that has been DEPLOY_USER or
 # AGENT_USER, so that a new name in the config does not leave the old one open.

@@ -217,6 +217,7 @@ doctor_run()
   _doctor_check "$ADMIN_USER exists" user_exists "$ADMIN_USER"
   _doctor_check "$ADMIN_USER has a valid SSH key" _doctor_keys "$ADMIN_USER"
   _doctor_check "$ADMIN_USER has passwordless sudo" user_can_sudo "$ADMIN_USER"
+  _doctor_check "$ADMIN_USER's home is closed to other users" _doctor_not user_home_open "$ADMIN_USER"
   _doctor_check "$AGENT_USER exists" user_exists "$AGENT_USER"
   _doctor_check "$AGENT_USER has nologin shell" _doctor_shell_is "$AGENT_USER" /usr/sbin/nologin
   _doctor_check "$AGENT_USER password locked" _doctor_password_locked "$AGENT_USER"

@@ -336,6 +336,24 @@ teardown()
   runner_preflight
 }
 
+@test "a home under /home is closed to other users" {
+  local fake=750 calls=""
+  mkdir "$TEST_TMPDIR/home"
+  user_home() { echo "/home/../$TEST_TMPDIR/home"; }
+  stat() { echo "$fake"; }
+  ensure_permission() { calls+="$1 $2;"; }
+  refute user_home_open x
+  ensure_home_private x
+  [[ -z "$calls" ]]
+  fake=755
+  user_home_open x
+  ensure_home_private x
+  [[ "$calls" == *"/home 0750;" ]]
+  # Such as /var/www of www-data.
+  user_home() { echo "$TEST_TMPDIR/home"; }
+  refute user_home_open x
+}
+
 @test "a pending restart is reported until it has happened" {
   RESTART_FLAG="$TEST_TMPDIR/reboot-required"
   _doctor_no_restart_pending

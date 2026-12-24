@@ -137,6 +137,14 @@ verify()
   check "no failed units" test -z "$(systemctl --failed --plain --no-legend | grep -v cloud-init)"
 }
 
+# check_repair MODULE — what the caller weakened is noticed and put right.
+check_repair()
+{
+  check "validate notices it" grep -q "^NEED  $1" <(./bootstrap.sh validate)
+  check "apply repairs it" ./bootstrap.sh apply -y --only "$1"
+  check "nothing is left to repair" grep -q "^OK    $1" <(./bootstrap.sh validate)
+}
+
 # agent and deploy may be compromised: neither must be able to use root's or
 # admin's next command.
 accounts_cannot_reach_root()
@@ -151,6 +159,11 @@ accounts_cannot_reach_root()
   check "agent owns its cache again" test "$(stat -c '%U:%G %a' /srv/agent/cache)" = 'agent:agent 750'
   rmdir "$victim"
 
+  check "agent cannot look into admin's home" not sudo -u agent ls /home/admin
+  chmod 0755 /home/admin
+  check "doctor notices an open home" grep -q "^FAIL  admin's home is closed" <(./bootstrap.sh doctor)
+  check_repair 20-users
+  check "admin's home is closed again" not sudo -u agent ls /home/admin
   check "deploy reads admin's repositories" sudo -u deploy -H git -C /srv/repos/hello log -1 --format=%h
   check "deploy cannot add or replace a repository" not sudo -u deploy sh -c 'mv /srv/repos/hello /srv/repos/x || touch /srv/repos/x'
   # A repository can name a command that `git status` runs.
@@ -179,14 +192,6 @@ second_apply_is_noop()
   podman rm -f -t 0 long long2 >/dev/null
   podman network rm e2e >/dev/null
   check "admin still reads .bashrc" as_admin 'cat ~/.bashrc >/dev/null'
-}
-
-# check_repair MODULE — what the caller weakened is noticed and put right.
-check_repair()
-{
-  check "validate notices it" grep -q "^NEED  $1" <(./bootstrap.sh validate)
-  check "apply repairs it" ./bootstrap.sh apply -y --only "$1"
-  check "nothing is left to repair" grep -q "^OK    $1" <(./bootstrap.sh validate)
 }
 
 weakened_settings_are_repaired()
