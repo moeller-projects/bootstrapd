@@ -71,6 +71,15 @@ teardown()
   [[ "$output" == *"NEW apply --upgrade -y --only 10-base"* ]]
 }
 
+@test "update applies nothing if git pull fails" {
+  mkdir bin .git
+  printf '#!/bin/sh\nexit 1\n' >bin/git
+  chmod +x bin/git
+  run env PATH="$PWD/bin:$PATH" bash ./bootstrap.sh update -y --only 10-base
+  [[ "$status" -ne 0 && "$output" == *"git pull failed; nothing was applied"* ]]
+  [[ "$output" != *"apply"*"module 10-base"* ]]
+}
+
 @test "release contains tracked files only" {
   git clone -q "$REPO" clone
   cp "$REPO/pipelines/release.sh" clone/pipelines/release.sh

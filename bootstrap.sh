@@ -220,8 +220,10 @@ main_update()
   if [[ -d "$BOOTSTRAP_ROOT/.git" ]]; then
     log_info "git pull in $BOOTSTRAP_ROOT"
     if ((!BOOTSTRAP_DRY_RUN)); then
-      git -C "$BOOTSTRAP_ROOT" pull --ff-only ||
-        log_warn "git pull failed; continuing with current sources"
+      git -C "$BOOTSTRAP_ROOT" pull --ff-only || {
+        log_error "git pull failed; nothing was applied. To upgrade with the current version: $0 apply --upgrade"
+        exit 1
+      }
     fi
   else
     log_warn "no .git in $BOOTSTRAP_ROOT; skipping pull"
