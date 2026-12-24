@@ -30,6 +30,7 @@ After updating, the first `apply` runs every module once, because older state fi
 - The admin user can run `npm install -g` and `fnm install` without sudo.
 
 ### Fixed
+- Rollback restores the content of dotfiles that are symlinks. It used to restore only the link.
 - Rollback ends the sessions of `deploy` and `agent` before it removes the accounts, which failed while they had processes.
 - Rollback keeps the steps that failed, so that running it again can finish them. It used to forget them.
 - Skipping the SSH firewall rule in `apply --interactive` stops the module. The firewall used to go up without the rule.

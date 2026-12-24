@@ -280,6 +280,19 @@ EOF
   [[ "$(cat "$TEST_TMPDIR/target")" == "target" ]]
 }
 
+@test "rollback restores the file behind a symlinked dotfile" {
+  mkdir "$TEST_TMPDIR/dotfiles"
+  printf 'mine\n' >"$TEST_TMPDIR/dotfiles/rc"
+  ln -s dotfiles/rc "$TEST_TMPDIR/.rc"
+  ensure_line "$TEST_TMPDIR/.rc" "added"
+  ensure_block "$TEST_TMPDIR/.rc" old "block"
+  ensure_block_renamed "$TEST_TMPDIR/.rc" old new
+  grep -qx added "$TEST_TMPDIR/dotfiles/rc"
+  replay_rollback
+  [[ "$(readlink "$TEST_TMPDIR/.rc")" == "dotfiles/rc" ]]
+  [[ "$(cat "$TEST_TMPDIR/dotfiles/rc")" == "mine" ]]
+}
+
 @test "log_info reaches the log file even without --verbose" {
   [[ -z "$(log_info "quiet change")" ]]
   grep -q "quiet change" "$BOOTSTRAP_STATE/bootstrap.log"

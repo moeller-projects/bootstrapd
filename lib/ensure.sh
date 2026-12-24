@@ -280,7 +280,7 @@ ensure_block_renamed()
   if ((BOOTSTRAP_DRY_RUN)); then
     return 0
   fi
-  fs_track "$path" || return 1
+  fs_track_content "$path" || return 1
   local updated
   updated="$(sed -E "s/^# (BEGIN|END) ${old}\$/# \\1 ${new}/" "$path")"
   printf '%s\n' "$updated" | fs_replace_content "$path"
@@ -303,7 +303,7 @@ _ensure_file_filtered()
   bootstrap_action_confirm "$label in $path" 1 || return 1
   ((BOOTSTRAP_ACTION_SKIPPED)) && return 0
   ((BOOTSTRAP_DRY_RUN)) && return 0
-  fs_track "$path" || return 1
+  fs_track_content "$path" || return 1
   printf '%s' "$updated" | fs_replace_content "$path"
   ENSURE_CHANGED=1
 }
@@ -591,7 +591,7 @@ ensure_locale()
     bootstrap_action_confirm "generate locale: $loc" 0 || return 1
     if ((!BOOTSTRAP_DRY_RUN)); then
       if ! grep -qxF -- "$loc UTF-8" /etc/locale.gen 2>/dev/null; then
-        fs_track /etc/locale.gen || return 1
+        fs_track_content /etc/locale.gen || return 1
         printf '%s UTF-8\n' "$loc" >>/etc/locale.gen
       fi
       locale-gen >/dev/null
@@ -605,7 +605,7 @@ ensure_locale()
     bootstrap_action_confirm "set default locale: $loc" 1 || return 1
     ((BOOTSTRAP_ACTION_SKIPPED)) && return 0
     ((BOOTSTRAP_DRY_RUN)) && return 0
-    fs_track /etc/default/locale || return 1
+    fs_track_content /etc/default/locale || return 1
     update-locale LANG="$loc" >/dev/null
   fi
 }

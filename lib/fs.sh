@@ -211,6 +211,13 @@ fs_track()
   register_rollback "$path" "$cmd"
 }
 
+# fs_track_content PATH — like fs_track, for changes that write through a symlink
+# (dotfiles): records the file that the symlink leads to.
+fs_track_content()
+{
+  fs_track "$(readlink -f -- "$1")"
+}
+
 fs_copy()
 {
   local src="$1" dst="$2"

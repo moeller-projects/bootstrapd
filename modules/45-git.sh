@@ -48,7 +48,7 @@ _apply_git_config()
     return 0
   fi
   home="$(user_home "$user")"
-  fs_track "$home/.gitconfig"
+  fs_track_content "$home/.gitconfig"
   while (($#)); do
     user_run "$user" git config --global "$1" "$2"
     shift 2
@@ -66,7 +66,7 @@ _trust_only_own_repos()
   log_info "Git: $user no longer trusts repositories of other users"
   bootstrap_action_confirm "stop trusting other users' repositories as $user" 1
   ((BOOTSTRAP_ACTION_SKIPPED || BOOTSTRAP_DRY_RUN)) && return 0
-  fs_track "$(user_home "$user")/.gitconfig"
+  fs_track_content "$(user_home "$user")/.gitconfig"
   user_run "$user" git config --global --unset-all safe.directory '^\*$'
 }
 
