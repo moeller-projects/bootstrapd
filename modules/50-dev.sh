@@ -246,7 +246,11 @@ _install_t3code()
   home="$(user_home "$AGENT_USER")"
   t3="$home/.local/bin/t3"
   if ! bootstrap_config_bool ENABLE_T3CODE; then
-    svc_release t3code _remove_t3code_service "$t3"
+    undo=""
+    if svc_claimed t3code && _t3code_running; then
+      printf -v undo 'user_run %q %q service install </dev/null' "$AGENT_USER" "$t3"
+    fi
+    svc_release t3code "$undo" _remove_t3code_service "$t3"
     return
   fi
   _t3code_running && return 0

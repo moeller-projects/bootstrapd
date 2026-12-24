@@ -73,7 +73,7 @@ mod_60_ai_install()
   done
 
   if ! bootstrap_config_bool ENABLE_OLLAMA; then
-    svc_release ollama systemctl disable --now ollama
+    svc_release_unit ollama
   elif ! command -v ollama >/dev/null 2>&1; then
     log_info "installing Ollama"
     bootstrap_action_confirm "install Ollama from the vendor's installer (unpinned)" 0

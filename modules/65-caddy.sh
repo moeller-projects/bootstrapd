@@ -35,7 +35,7 @@ mod_65_caddy_check()
 mod_65_caddy_install()
 {
   if ! bootstrap_config_bool ENABLE_CADDY; then
-    svc_release caddy systemctl disable --now caddy
+    svc_release_unit caddy
     return
   fi
   # Before the package, which starts the service itself.

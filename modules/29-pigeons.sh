@@ -32,7 +32,11 @@ mod_29_pigeons_check()
 mod_29_pigeons_install()
 {
   if ! bootstrap_config_bool ENABLE_PIGEONS; then
-    svc_release pigeons pigeons service uninstall
+    local undo=""
+    if svc_active pigeons.service; then
+      undo="pigeons service install --ssh-port $SSH_PORT"
+    fi
+    svc_release pigeons "$undo" pigeons service uninstall
     return
   fi
 

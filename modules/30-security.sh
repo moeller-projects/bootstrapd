@@ -165,7 +165,7 @@ mod_30_security_install()
   if bootstrap_config_bool ENABLE_FAIL2BAN; then
     _configure_fail2ban
   else
-    svc_release fail2ban systemctl disable --now fail2ban
+    svc_release_unit fail2ban
   fi
   if bootstrap_config_bool ENABLE_APPARMOR; then
     _configure_apparmor

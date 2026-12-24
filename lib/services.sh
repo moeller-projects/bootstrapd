@@ -85,7 +85,20 @@ svc_restart()
 # svc_claim NAME — call before starting (or installing) an inactive service.
 svc_claim()
 {
-  ((BOOTSTRAP_DRY_RUN)) || : >"$BOOTSTRAP_STATE/$1.service"
+  svc_claimed "$1" && return 0
+  ((BOOTSTRAP_DRY_RUN)) && return 0
+  register_rollback "$1" "svc_unmark $1"
+  svc_mark "$1"
+}
+
+svc_mark()
+{
+  : >"$BOOTSTRAP_STATE/$1.service"
+}
+
+svc_unmark()
+{
+  rm -f -- "$BOOTSTRAP_STATE/$1.service"
 }
 
 svc_claimed()
@@ -93,18 +106,33 @@ svc_claimed()
   [[ -e "$BOOTSTRAP_STATE/$1.service" ]]
 }
 
-# svc_release NAME COMMAND... — runs COMMAND, which stops the service, if
-# bootstrapd started it. For a switch that is off.
+# svc_release NAME UNDO COMMAND... — runs COMMAND, which stops the service, if
+# bootstrapd started it. For a switch that is off. UNDO brings the service back
+# if the module fails later; it is empty if the service was not running.
 svc_release()
 {
-  local name="$1"
-  shift
+  local name="$1" undo="$2"
+  shift 2
   svc_claimed "$name" || return 0
   log_info "stopping $name, which is switched off now"
   bootstrap_action_confirm "stop $name" 1
   ((BOOTSTRAP_DRY_RUN || BOOTSTRAP_ACTION_SKIPPED)) && return 0
+  register_rollback "$name" "svc_mark $name${undo:+ && $undo}"
   "$@" || return 1
-  rm -f -- "$BOOTSTRAP_STATE/$name.service"
+  svc_unmark "$name"
+}
+
+# svc_release_unit NAME — svc_release for a system service.
+svc_release_unit()
+{
+  local name="$1" undo=""
+  if svc_enabled "$name"; then
+    undo="svc_enable $name"
+  fi
+  if svc_active "$name"; then
+    undo+="${undo:+ && }svc_start $name"
+  fi
+  svc_release "$name" "$undo" systemctl disable --now "$name"
 }
 
 # --- sshd ---

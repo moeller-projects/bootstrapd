@@ -105,6 +105,31 @@ teardown()
   [[ "$running" == caddy* ]]
 }
 
+@test "a failed apply starts a switched-off service again" {
+  local running="caddy"
+  svc_active() { [[ "$running" == *"$1"* ]]; }
+  svc_enabled() { svc_active "$1"; }
+  systemctl() {
+    case "$1" in
+      disable) running="" ;;
+      start) running="$3" ;;
+    esac
+  }
+  svc_mark caddy
+  svc_release_unit caddy
+  [[ -z "$running" ]]
+  refute svc_claimed caddy
+  replay_rollback
+  [[ "$running" == "caddy" ]]
+  svc_claimed caddy
+}
+
+@test "rolling back a module forgets which services it started" {
+  svc_claim caddy
+  replay_rollback
+  refute svc_claimed caddy
+}
+
 @test "ENABLE_CADDY notices a stopped Caddy" {
   ENABLE_CADDY=true
   caddy() { :; }
